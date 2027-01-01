@@ -567,7 +567,7 @@ export default function App() {
     return (
       <div className="app run-screen">
         <div className="topbar">
-          <div><strong>Depth {snapshot.depth}</strong> · Floor {snapshot.floor}</div>
+          <div><strong>Depth {snapshot.depth}</strong> · Floor {snapshot.floor}{snapshot.bossFloor ? ' · BOSS FLOOR' : ''}</div>
           <div className="topbar-right">
             <span className="gold">+{snapshot.goldFound}g</span>
             <span className="bag-count">Bag {snapshot.bag.length}/{MAX_BAG}</span>

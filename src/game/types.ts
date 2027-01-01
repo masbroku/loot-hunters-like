@@ -26,6 +26,7 @@ export interface ItemBase {
   attackEvery?: number;
   dodge?: number;
   magic?: number;
+  range?: number;
 }
 
 export interface Affix {
@@ -167,6 +168,7 @@ export interface RunSnapshot {
   atGate: boolean;
   safeZoneOpen: boolean;
   huntMode: boolean;
+  bossFloor: boolean;
 }
 
 export interface ManualInput {

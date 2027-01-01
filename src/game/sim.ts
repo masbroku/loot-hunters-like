@@ -104,7 +104,7 @@ export function deriveStats(player: PlayerData): DerivedStats {
       weaponCritMult = base.critMult ?? 1;
       weaponEvery = base.attackEvery ?? 2;
       weaponAttr = base.attr ?? 'str';
-      weaponRange = 1;
+      weaponRange = base.range ?? 1;
     }
   }
 
@@ -401,6 +401,23 @@ export function generateMaze(cols: number, rows: number, rng: RNG): boolean[][] 
   return g;
 }
 
+export const BOSS_EVERY = 5;
+
+export function generateArena(cols: number, rows: number): boolean[][] {
+  const g: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(false));
+  for (let x = 0; x < cols; x++) { g[0][x] = true; g[rows - 1][x] = true; }
+  for (let y = 0; y < rows; y++) { g[y][0] = true; g[y][cols - 1] = true; }
+  // a few pillars for cover
+  const pillars: [number, number][] = [
+    [Math.floor(cols * 0.35), Math.floor(rows * 0.35)],
+    [Math.floor(cols * 0.65), Math.floor(rows * 0.35)],
+    [Math.floor(cols * 0.35), Math.floor(rows * 0.65)],
+    [Math.floor(cols * 0.65), Math.floor(rows * 0.65)],
+  ];
+  for (const [x, y] of pillars) if (x > 1 && y > 1 && x < cols - 2 && y < rows - 2) g[y][x] = true;
+  return g;
+}
+
 export class RunEngine {
   player: PlayerData;
   stats: DerivedStats;
@@ -437,7 +454,6 @@ export class RunEngine {
     this.depth = depth;
     this.floor = depth;
     this.rng = rng;
-    this.walls = generateMaze(COLS, ROWS, rng);
     this.hero = {
       id: 'hero', name: 'Hero', kind: 'hero', x: 1, y: 1,
       hp: this.stats.maxHp, maxHp: this.stats.maxHp, mana: this.stats.maxMana, maxMana: this.stats.maxMana,
@@ -449,6 +465,34 @@ export class RunEngine {
     this.spawnFloor();
   }
 
+  isBossFloor(): boolean {
+    return this.floor % BOSS_EVERY === 0;
+  }
+
+  floorUnlocked(): boolean {
+    return !this.isBossFloor() || this.floorCleared;
+  }
+
+  lineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {
+    let dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+    let x = x0, y = y0;
+    let guard = 0;
+    while (guard++ < 100) {
+      if (x === x1 && y === y1) return true;
+      if (!(x === x0 && y === y0) && this.walls[y]?.[x]) return false;
+      const e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x += sx; }
+      if (e2 < dx) { err += dx; y += sy; }
+    }
+    return false;
+  }
+
+  canHit(x0: number, y0: number, x1: number, y1: number, range: number): boolean {
+    return dist(x0, y0, x1, y1) <= range && this.lineOfSight(x0, y0, x1, y1);
+  }
+
   spawnFloor() {
     this.enemies = [];
     this.floorCleared = false;
@@ -458,6 +502,8 @@ export class RunEngine {
     this.teleport = null;
     this.safeZone = null;
     const def = dungeonForDepth(this.depth);
+    const bossFloor = this.isBossFloor();
+    this.walls = bossFloor ? generateArena(COLS, ROWS) : generateMaze(COLS, ROWS, this.rng);
 
     // collect open tiles (excluding hero)
     const open: [number, number][] = [];
@@ -491,14 +537,17 @@ export class RunEngine {
     this.gate = { x: gateTile[0], y: gateTile[1] };
     used.add(k(gateTile[0], gateTile[1]));
 
-    // floor boss is always present; mobs accompany it
-    const bossSpot = takeSpot();
-    this.enemies.push(this.makeEnemy(def.boss, bossSpot[0], bossSpot[1], 0));
-    const num = Math.min(6, 1 + Math.floor(this.depth / 2));
-    for (let i = 0; i < num; i++) {
-      const id = pick(this.rng, def.mobs);
-      const [sx, sy] = takeSpot();
-      this.enemies.push(this.makeEnemy(id, sx, sy, i + 1));
+    // boss floors: solo boss in an open arena; normal floors: mobs only
+    if (bossFloor) {
+      const bossSpot = takeSpot();
+      this.enemies.push(this.makeEnemy(def.boss, bossSpot[0], bossSpot[1], 0));
+    } else {
+      const num = Math.min(6, 2 + Math.floor(this.depth / 3));
+      for (let i = 0; i < num; i++) {
+        const id = pick(this.rng, def.mobs);
+        const [sx, sy] = takeSpot();
+        this.enemies.push(this.makeEnemy(id, sx, sy, i));
+      }
     }
 
     // every 6th floor: safe zone; every 3rd floor rune (when a safe zone exists) warps to it
@@ -696,7 +745,6 @@ export class RunEngine {
     this.floorCleared = false;
     this.lastLoot = [];
     this.fields = [];
-    this.walls = generateMaze(COLS, ROWS, this.rng);
     this.hero.x = 1;
     this.hero.y = 1;
     // small breather heal
@@ -784,8 +832,8 @@ export class RunEngine {
       if ((h.cooldowns[id] ?? 0) > 0) return false;
       if (h.mana < s.manaCost) return false;
       if (s.kind === 'heal' || s.kind === 'buff' || s.kind === 'blink' || s.kind === 'field' || s.kind === 'damage') {
-        // range check
-        if (s.kind === 'damage' && dist(h.x, h.y, target.x, target.y) > s.range) return false;
+        // range + line-of-sight check (attacks cannot pass walls)
+        if ((s.kind === 'damage' || s.kind === 'field') && !this.canHit(h.x, h.y, target.x, target.y, s.range)) return false;
         h.mana -= s.manaCost;
         h.cooldowns[id] = Math.max(1, s.cooldownTicks / st.castSpeed);
         this.heroAttack(target, id);
@@ -811,7 +859,7 @@ export class RunEngine {
         const healId = this.player.loadout.find((id) => SKILLS[id]?.kind === 'heal');
         if (healId && useSkill(healId, target)) return;
       }
-      if (weaponReady && dist(h.x, h.y, target.x, target.y) <= st.weaponRange) {
+      if (weaponReady && this.canHit(h.x, h.y, target.x, target.y, st.weaponRange)) {
         h.attackCd = st.attackEvery;
         this.heroAttack(target);
         return;
@@ -819,7 +867,7 @@ export class RunEngine {
       // auto cast a damage skill if in range
       const dmgSkill = this.player.loadout.find((id) => {
         const s = SKILLS[id];
-        return s && (s.kind === 'damage' || s.kind === 'field') && dist(h.x, h.y, target.x, target.y) <= s.range && (h.cooldowns[id] ?? 0) <= 0 && h.mana >= s.manaCost;
+        return s && (s.kind === 'damage' || s.kind === 'field') && this.canHit(h.x, h.y, target.x, target.y, s.range) && (h.cooldowns[id] ?? 0) <= 0 && h.mana >= s.manaCost;
       });
       if (dmgSkill && useSkill(dmgSkill, target)) return;
       if (moveReady) {
@@ -836,7 +884,7 @@ export class RunEngine {
       }
       if (input.attack && weaponReady) {
         const t = this.nearestEnemy();
-        if (t && dist(h.x, h.y, t.x, t.y) <= st.weaponRange) {
+        if (t && this.canHit(h.x, h.y, t.x, t.y, st.weaponRange)) {
           h.attackCd = st.attackEvery;
           this.heroAttack(t);
         }
@@ -860,7 +908,8 @@ export class RunEngine {
       if (e.attackCd > 0) e.attackCd -= 1;
       if (e.tier === 'boss' && e.hp < e.maxHp * 0.5) e.attackDamage = Math.round(e.attackDamage * 1.15);
       const d = dist(e.x, e.y, this.hero.x, this.hero.y);
-      if (d <= e.range) {
+      const canHit = d <= e.range && (e.range <= 1 || this.lineOfSight(e.x, e.y, this.hero.x, this.hero.y));
+      if (canHit) {
         if (e.attackCd <= 0) {
           e.attackCd = e.attackEvery;
           this.enemyAttack(e);
@@ -898,14 +947,14 @@ export class RunEngine {
     this.tickFields();
 
     // teleport rune: warp to the safe zone
-    if (!this.dead && this.teleport && this.safeZone
+    if (!this.dead && this.teleport && this.safeZone && this.floorUnlocked()
       && this.hero.x === this.teleport.x && this.hero.y === this.teleport.y) {
       this.hero.x = this.safeZone.x;
       this.hero.y = this.safeZone.y;
       this.addLog('Teleport rune warps the hero to the safe zone.');
     }
     // safe zone: once per floor, freezes the run until closed
-    if (!this.dead && this.safeZone && !this.safeZoneTriggered
+    if (!this.dead && this.safeZone && !this.safeZoneTriggered && this.floorUnlocked()
       && this.hero.x === this.safeZone.x && this.hero.y === this.safeZone.y) {
       this.safeZoneTriggered = true;
       this.safeZoneOpen = true;
@@ -964,12 +1013,13 @@ export class RunEngine {
       mode: this.mode, paused: this.paused,
       floorCleared: this.floorCleared, dead: this.dead,
       portalOpen: this.floorCleared,
-      gate: { x: this.gate.x, y: this.gate.y },
-      teleport: this.teleport ? { ...this.teleport } : null,
-      safeZone: this.safeZone ? { ...this.safeZone } : null,
-      atGate: this.hero.x === this.gate.x && this.hero.y === this.gate.y,
+      gate: this.floorUnlocked() ? { x: this.gate.x, y: this.gate.y } : null,
+      teleport: this.floorUnlocked() && this.teleport ? { ...this.teleport } : null,
+      safeZone: this.floorUnlocked() && this.safeZone ? { ...this.safeZone } : null,
+      atGate: this.floorUnlocked() && this.hero.x === this.gate.x && this.hero.y === this.gate.y,
       safeZoneOpen: this.safeZoneOpen,
       huntMode: this.huntMode,
+      bossFloor: this.isBossFloor(),
     };
   }
 }
