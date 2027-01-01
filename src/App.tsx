@@ -517,6 +517,17 @@ export default function App() {
               );
             })}
           </div>
+          <div className="derived">
+            <span>HP {stats.maxHp}</span>
+            <span>MP {stats.maxMana}</span>
+            <span>DMG {stats.attackDamage}</span>
+            <span>Magic x{stats.magicMult.toFixed(2)}</span>
+            <span>Armor {stats.armor}</span>
+            <span>M.Armor {stats.magicArmor}</span>
+            <span>Block {Math.round(stats.blockChance * 100)}%</span>
+            <span>Dodge {Math.round(stats.dodge * 100)}%</span>
+            <span>Crit {Math.round(stats.critChance * 100)}% x{stats.critMult.toFixed(2)}</span>
+          </div>
           <div className="modal-actions">
             <button className="primary" disabled={sumPending === 0} onClick={() => closeLevelUpModal(true)}>Apply &amp; close</button>
             <button onClick={() => closeLevelUpModal(false)}>Later</button>

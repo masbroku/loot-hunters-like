@@ -1002,6 +1002,10 @@ export class RunEngine {
   closeSafeZone() {
     this.safeZoneOpen = false;
     this.paused = false;
+    // leaving the safe zone takes the hero straight to the next floor
+    if (this.floorCleared && !this.dead) {
+      this.descend();
+    }
   }
 
   snapshot(): RunSnapshot {
