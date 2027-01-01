@@ -401,7 +401,7 @@ export function generateMaze(cols: number, rows: number, rng: RNG): boolean[][] 
   return g;
 }
 
-export const BOSS_EVERY = 5;
+export const BOSS_EVERY = 6;
 
 export function generateArena(cols: number, rows: number): boolean[][] {
   const g: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(false));
@@ -550,14 +550,12 @@ export class RunEngine {
       }
     }
 
-    // every 6th floor: safe zone; every 3rd floor rune (when a safe zone exists) warps to it
-    if (this.floor % 6 === 0) {
+    // boss rooms are 6n; the safe zone is the floor directly after (6n+1), with a rune that warps to it
+    if (this.floor > 1 && this.floor % 6 === 1) {
       const s = takeSpot();
       this.safeZone = { x: s[0], y: s[1] };
-    }
-    if (this.floor % 3 === 0 && this.safeZone) {
-      const s = takeSpot();
-      this.teleport = { x: s[0], y: s[1] };
+      const t = takeSpot();
+      this.teleport = { x: t[0], y: t[1] };
     }
   }
 
@@ -964,7 +962,7 @@ export class RunEngine {
       if (!this.player.checkpoints.includes(this.depth + 1)) {
         this.player.checkpoints.push(this.depth + 1);
         this.player.checkpoints.sort((a, b) => a - b);
-        this.addLog(`Checkpoint unlocked: depth ${this.depth + 1}.`);
+        this.addLog(`Teleport unlocked: depth ${this.depth + 1} (floor after the safe zone).`);
       }
       this.addLog('Safe zone reached. Rest and trade here.');
     }

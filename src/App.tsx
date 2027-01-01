@@ -26,9 +26,11 @@ function loadPlayer(): PlayerData {
       const base = makeDefaultPlayer();
       const equipment = p.equipment && Object.keys(p.equipment).length > 0 ? p.equipment : base.equipment;
       let checkpoints = Array.isArray(p.checkpoints) && p.checkpoints.length ? [...p.checkpoints] : [1];
+      // migrate old scheme: checkpoints were 6n+1 (safe-zone floor), now they are 6n+2 (floor after safe zone)
+      checkpoints = checkpoints.map((c) => (c > 1 && c % 6 === 1 ? c + 1 : c));
       if (!checkpoints.includes(1)) checkpoints.unshift(1);
-      // migrate older saves: grant checkpoint floors already passed
-      for (let n = 6; n < (p.bestDepth ?? 1); n += 6) {
+      // migrate older saves: grant checkpoints already unlocked by the current best depth
+      for (let n = 7; n < (p.bestDepth ?? 1); n += 6) {
         if (!checkpoints.includes(n + 1)) checkpoints.push(n + 1);
       }
       checkpoints = Array.from(new Set(checkpoints)).sort((a, b) => a - b);
@@ -96,6 +98,7 @@ export default function App() {
   const [equipConfirm, setEquipConfirm] = useState<{ item: Item; old: Item; source: 'stash' | 'run' } | null>(null);
   const [gateDismissed, setGateDismissed] = useState(false);
   const [gatePrompt, setGatePrompt] = useState(false);
+  const [levelUp, setLevelUp] = useState<{ from: number; to: number } | null>(null);
   const [skillReplaceFor, setSkillReplaceFor] = useState<string | null>(null);
   const [skillReplaceTarget, setSkillReplaceTarget] = useState<string | null>(null);
   const engineRef = useRef<RunEngine | null>(null);
@@ -290,28 +293,36 @@ export default function App() {
 
   const leaveRun = (died: boolean) => {
     const eng = engineRef.current;
+    let leveled = false;
+    let fromLevel = player.level;
+    let toLevel = player.level;
     if (eng) {
       const xp = Math.round(eng.floorsClearedCount * (25 + eng.depth * 6));
-      setPlayer((p) => {
-        const np: PlayerData = {
-          ...p,
-          spent: { ...p.spent },
-          learnedSkills: [...p.learnedSkills],
-          loadout: [...p.loadout],
-          treeNodes: [...p.treeNodes],
-          equipment: { ...p.equipment },
-          stash: [...p.stash, ...eng.bag],
-        };
-        np.gold = p.gold + Math.max(0, eng.goldFound);
-        np.bestDepth = Math.max(p.bestDepth, eng.depth);
-        gainXp(np, died ? Math.round(xp * 0.5) : xp);
-        return np;
-      });
+      const np: PlayerData = {
+        ...player,
+        spent: { ...player.spent },
+        learnedSkills: [...player.learnedSkills],
+        loadout: [...player.loadout],
+        treeNodes: [...player.treeNodes],
+        equipment: { ...player.equipment },
+        stash: [...player.stash, ...eng.bag],
+      };
+      np.gold = player.gold + Math.max(0, eng.goldFound);
+      np.bestDepth = Math.max(player.bestDepth, eng.depth);
+      fromLevel = np.level;
+      gainXp(np, died ? Math.round(xp * 0.5) : xp);
+      setPlayer(np);
+      toLevel = np.level;
+      leveled = np.level > fromLevel;
     }
     engineRef.current = null;
     setSnapshot(null);
     setShowBag(false);
     setScreen('town');
+    if (leveled) {
+      setPending({ vit: 0, str: 0, dex: 0, int: 0 });
+      setLevelUp({ from: fromLevel, to: toLevel });
+    }
   };
 
   const descend = () => {
@@ -847,7 +858,7 @@ export default function App() {
       {tab === 'dungeon' && (
         <div className="panel">
           <h3>Enter a dungeon</h3>
-          <p className="muted small">Checkpoints unlock by entering a safe zone (every 6th floor → start at 6n+1).</p>
+          <p className="muted small">Boss room on every 6th floor; the safe zone is right after it; entering a safe zone unlocks teleport to the floor after it (8, 14, 20…).</p>
           <div className="depth-picker">
             {(player.checkpoints ?? [1]).map((d) => (
               <button key={d} className={startDepth === d ? 'active' : ''} onClick={() => setStartDepth(d)}>
@@ -858,6 +869,34 @@ export default function App() {
           <p className="muted">Starting at {dungeonForDepth(startDepth).name} — {dungeonForDepth(startDepth).mobs.join(', ')}</p>
           <button className="primary big" onClick={() => beginRun(startDepth)}>Enter the dungeon</button>
           <p className="muted small">Up to 4 skills can be cast (keys 1–4) in manual mode. Skills come from skillbooks.</p>
+        </div>
+      )}
+      {levelUp && (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <h3>Level up!</h3>
+            <p>Level {levelUp.from} → {levelUp.to}. You have {player.attrPoints - sumPending} attribute point(s) to spend.</p>
+            <div className="attr-grid">
+              {ATTRS.map((k) => {
+                const total = 5 + (player.spent[k] ?? 0) + pending[k];
+                return (
+                  <div key={k} className="attr-card">
+                    <div className="attr-head">
+                      <strong>{ATTR_LABEL[k]}</strong>
+                      <button disabled={(player.spent[k] ?? 0) + pending[k] <= 0} onClick={() => minusAttr(k)}>-</button>
+                      <span className="attr-val">{total}</span>
+                      <button disabled={player.attrPoints - sumPending <= 0} onClick={() => plusAttr(k)}>+</button>
+                    </div>
+                    <div className="muted small">{ATTR_DESC[k]}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="modal-actions">
+              <button className="primary" disabled={sumPending === 0} onClick={() => { applyAttrs(); setLevelUp(null); }}>Apply &amp; close</button>
+              <button onClick={() => { resetPending(); setLevelUp(null); }}>Later</button>
+            </div>
+          </div>
         </div>
       )}
       {renderConfirmModals()}
