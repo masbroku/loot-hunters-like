@@ -169,6 +169,7 @@ export interface RunSnapshot {
   safeZoneOpen: boolean;
   huntMode: boolean;
   bossFloor: boolean;
+  runXp: number;
 }
 
 export interface ManualInput {

@@ -297,7 +297,7 @@ export default function App() {
     let fromLevel = player.level;
     let toLevel = player.level;
     if (eng) {
-      const xp = Math.round(eng.floorsClearedCount * (25 + eng.depth * 6));
+      const xp = eng.runXp > 0 ? eng.runXp : Math.round(eng.floorsClearedCount * (25 + eng.depth * 6));
       const np: PlayerData = {
         ...player,
         spent: { ...player.spent },
@@ -595,6 +595,19 @@ export default function App() {
             <div className="bar"><div className="bar-fill mp" style={{ width: `${mpPct}%` }} /></div>
             <span className="hud-val">{snapshot.hero?.mana}/{snapshot.hero?.maxMana}</span>
           </div>
+          {(() => {
+            let lv = player.level, xp = player.xp + snapshot.runXp;
+            while (xp >= xpForLevel(lv)) { xp -= xpForLevel(lv); lv += 1; }
+            const next = xpForLevel(lv);
+            const pct = Math.min(100, (xp / next) * 100);
+            return (
+              <div className="bar-row">
+                <span className="hud-label">XP</span>
+                <div className="bar"><div className="bar-fill xp" style={{ width: `${pct}%` }} /></div>
+                <span className="hud-val">Lv {lv} · {xp}/{next}</span>
+              </div>
+            );
+          })()}
           <div className="controls-row">
             <button onClick={toggleMode} className={snapshot.mode === 'manual' ? 'active' : ''}>
               {snapshot.mode === 'manual' ? 'Manual' : 'Auto'}
