@@ -128,6 +128,19 @@ export default function App() {
     if (snapshot?.floorCleared && snapshot.bag.length > 0) setShowBag(true);
   }, [snapshot?.floorCleared]);
   useEffect(() => {
+    if (snapshot?.levelUp && !levelUp) {
+      const eng = engineRef.current;
+      if (eng) {
+        eng.pendingLevelUp = null;
+        eng.paused = true;
+        setPlayer({ ...eng.player });
+        setPending({ vit: 0, str: 0, dex: 0, int: 0 });
+        setLevelUp(snapshot.levelUp);
+        setSnapshot(eng.snapshot());
+      }
+    }
+  }, [snapshot?.levelUp]);
+  useEffect(() => {
     const eng = engineRef.current;
     if (!eng) return;
     if (showBag) eng.paused = true;
@@ -293,36 +306,26 @@ export default function App() {
 
   const leaveRun = (died: boolean) => {
     const eng = engineRef.current;
-    let leveled = false;
-    let fromLevel = player.level;
-    let toLevel = player.level;
     if (eng) {
-      const xp = eng.runXp > 0 ? eng.runXp : Math.round(eng.floorsClearedCount * (25 + eng.depth * 6));
+      const base = eng.player;
       const np: PlayerData = {
-        ...player,
-        spent: { ...player.spent },
-        learnedSkills: [...player.learnedSkills],
-        loadout: [...player.loadout],
-        treeNodes: [...player.treeNodes],
-        equipment: { ...player.equipment },
-        stash: [...player.stash, ...eng.bag],
+        ...base,
+        spent: { ...base.spent },
+        learnedSkills: [...base.learnedSkills],
+        loadout: [...base.loadout],
+        treeNodes: [...base.treeNodes],
+        equipment: { ...base.equipment },
+        stash: [...base.stash, ...eng.bag],
       };
-      np.gold = player.gold + Math.max(0, eng.goldFound);
-      np.bestDepth = Math.max(player.bestDepth, eng.depth);
-      fromLevel = np.level;
-      gainXp(np, died ? Math.round(xp * 0.5) : xp);
+      np.gold = base.gold + Math.max(0, eng.goldFound);
+      np.bestDepth = Math.max(base.bestDepth, eng.depth);
       setPlayer(np);
-      toLevel = np.level;
-      leveled = np.level > fromLevel;
     }
     engineRef.current = null;
     setSnapshot(null);
     setShowBag(false);
+    setLevelUp(null);
     setScreen('town');
-    if (leveled) {
-      setPending({ vit: 0, str: 0, dex: 0, int: 0 });
-      setLevelUp({ from: fromLevel, to: toLevel });
-    }
   };
 
   const descend = () => {
@@ -469,6 +472,60 @@ export default function App() {
     setSnapshot(eng.snapshot());
   };
 
+  const closeLevelUpModal = (apply: boolean) => {
+    const eng = engineRef.current;
+    if (eng && screen === 'run') {
+      if (apply && sumPending !== 0) {
+        const p = eng.player;
+        const spent = { ...p.spent };
+        for (const k of ATTRS) spent[k] = (p.spent[k] ?? 0) + pending[k];
+        p.spent = spent;
+        p.attrPoints = p.attrPoints - sumPending;
+        eng.refreshStats();
+        setPlayer({ ...p });
+      }
+      resetPending();
+      if (!eng.safeZoneOpen && !showBag) eng.paused = false;
+      setLevelUp(null);
+      setSnapshot(eng.snapshot());
+    } else {
+      if (apply) applyAttrs(); else resetPending();
+      setLevelUp(null);
+    }
+  };
+
+  const renderLevelUpModal = () => {
+    if (!levelUp) return null;
+    return (
+      <div className="modal-backdrop">
+        <div className="modal">
+          <h3>Level up!</h3>
+          <p>Level {levelUp.from} → {levelUp.to}. You have {player.attrPoints - sumPending} attribute point(s) to spend.</p>
+          <div className="attr-grid">
+            {ATTRS.map((k) => {
+              const total = 5 + (player.spent[k] ?? 0) + pending[k];
+              return (
+                <div key={k} className="attr-card">
+                  <div className="attr-head">
+                    <strong>{ATTR_LABEL[k]}</strong>
+                    <button disabled={(player.spent[k] ?? 0) + pending[k] <= 0} onClick={() => minusAttr(k)}>-</button>
+                    <span className="attr-val">{total}</span>
+                    <button disabled={player.attrPoints - sumPending <= 0} onClick={() => plusAttr(k)}>+</button>
+                  </div>
+                  <div className="muted small">{ATTR_DESC[k]}</div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="modal-actions">
+            <button className="primary" disabled={sumPending === 0} onClick={() => closeLevelUpModal(true)}>Apply &amp; close</button>
+            <button onClick={() => closeLevelUpModal(false)}>Later</button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const renderConfirmModals = () => {
     const eqModal = (() => {
       if (!equipConfirm) return null;
@@ -596,8 +653,8 @@ export default function App() {
             <span className="hud-val">{snapshot.hero?.mana}/{snapshot.hero?.maxMana}</span>
           </div>
           {(() => {
-            let lv = player.level, xp = player.xp + snapshot.runXp;
-            while (xp >= xpForLevel(lv)) { xp -= xpForLevel(lv); lv += 1; }
+            const lv = snapshot.playerLevel;
+            const xp = snapshot.playerXp;
             const next = xpForLevel(lv);
             const pct = Math.min(100, (xp / next) * 100);
             return (
@@ -713,6 +770,7 @@ export default function App() {
           </div>
         )}
         {renderConfirmModals()}
+        {renderLevelUpModal()}
       </div>
     );
   }
@@ -884,34 +942,7 @@ export default function App() {
           <p className="muted small">Up to 4 skills can be cast (keys 1–4) in manual mode. Skills come from skillbooks.</p>
         </div>
       )}
-      {levelUp && (
-        <div className="modal-backdrop">
-          <div className="modal">
-            <h3>Level up!</h3>
-            <p>Level {levelUp.from} → {levelUp.to}. You have {player.attrPoints - sumPending} attribute point(s) to spend.</p>
-            <div className="attr-grid">
-              {ATTRS.map((k) => {
-                const total = 5 + (player.spent[k] ?? 0) + pending[k];
-                return (
-                  <div key={k} className="attr-card">
-                    <div className="attr-head">
-                      <strong>{ATTR_LABEL[k]}</strong>
-                      <button disabled={(player.spent[k] ?? 0) + pending[k] <= 0} onClick={() => minusAttr(k)}>-</button>
-                      <span className="attr-val">{total}</span>
-                      <button disabled={player.attrPoints - sumPending <= 0} onClick={() => plusAttr(k)}>+</button>
-                    </div>
-                    <div className="muted small">{ATTR_DESC[k]}</div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="modal-actions">
-              <button className="primary" disabled={sumPending === 0} onClick={() => { applyAttrs(); setLevelUp(null); }}>Apply &amp; close</button>
-              <button onClick={() => { resetPending(); setLevelUp(null); }}>Later</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {renderLevelUpModal()}
       {renderConfirmModals()}
     </div>
   );

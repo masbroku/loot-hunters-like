@@ -439,6 +439,7 @@ export class RunEngine {
   lastLoot: Item[] = [];
   floorsClearedCount = 0;
   runXp = 0;
+  pendingLevelUp: { from: number; to: number } | null = null;
   events: RunEvent[] = [];
   rng: RNG;
   walls: boolean[][] = [];
@@ -734,7 +735,13 @@ export class RunEngine {
     const loot = rollLoot(this.depth, this.unlearnedBooks(), this.rng, 0);
     this.lastLoot = loot.items;
     this.floorsClearedCount += 1;
-    this.runXp += 25 + this.depth * 6;
+    const xpGain = 25 + this.depth * 6;
+    this.runXp += xpGain;
+    const beforeLevel = this.player.level;
+    gainXp(this.player, xpGain);
+    if (this.player.level > beforeLevel && !this.pendingLevelUp) {
+      this.pendingLevelUp = { from: beforeLevel, to: this.player.level };
+    }
     this.goldFound += loot.gold;
     const space = MAX_BAG - this.bag.length;
     const taken = loot.items.slice(0, Math.max(0, space));
@@ -1023,6 +1030,9 @@ export class RunEngine {
       huntMode: this.huntMode,
       bossFloor: this.isBossFloor(),
       runXp: this.runXp,
+      playerLevel: this.player.level,
+      playerXp: this.player.xp,
+      levelUp: this.pendingLevelUp ? { ...this.pendingLevelUp } : null,
     };
   }
 }

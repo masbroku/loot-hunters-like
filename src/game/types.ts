@@ -170,6 +170,9 @@ export interface RunSnapshot {
   huntMode: boolean;
   bossFloor: boolean;
   runXp: number;
+  playerLevel: number;
+  playerXp: number;
+  levelUp: { from: number; to: number } | null;
 }
 
 export interface ManualInput {
