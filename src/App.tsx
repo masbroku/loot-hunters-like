@@ -545,7 +545,6 @@ export default function App() {
             </button>
             <button onClick={togglePause}>{snapshot.paused ? 'Resume' : 'Pause'}</button>
             <button onClick={() => setShowBag((s) => !s)}>Bag [E]</button>
-            <button onClick={() => leaveRun(false)}>Retreat</button>
           </div>
           {snapshot.floorCleared && !snapshot.dead && (
             <div className="notice">Floor cleared — reach the gate to descend{snapshot.mode === 'auto' ? ' (auto-walking)' : ''}.</div>
@@ -598,7 +597,8 @@ export default function App() {
               <p>No enemies can reach you here. Rest and sell what you carry.</p>
               <div className="modal-actions">
                 <button className="primary" onClick={safeHeal}>Rest — full HP &amp; MP</button>
-                <button onClick={closeSafeZone}>Leave safe zone</button>
+                <button onClick={closeSafeZone}>Continue run</button>
+                <button onClick={() => leaveRun(false)}>Return to town</button>
               </div>
               <h3 style={{ marginTop: 14 }}>Sell from bag {snapshot.bag.length}/{MAX_BAG}</h3>
               <div className="loot-list">
