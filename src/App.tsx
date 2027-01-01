@@ -26,11 +26,16 @@ function loadPlayer(): PlayerData {
       const base = makeDefaultPlayer();
       const equipment = p.equipment && Object.keys(p.equipment).length > 0 ? p.equipment : base.equipment;
       let checkpoints = Array.isArray(p.checkpoints) && p.checkpoints.length ? [...p.checkpoints] : [1];
-      // migrate old scheme: checkpoints were 6n+1 (safe-zone floor), now they are 6n+2 (floor after safe zone)
-      checkpoints = checkpoints.map((c) => (c > 1 && c % 6 === 1 ? c + 1 : c));
+      // migrate older schemes to the new checkpoint scheme: 6n+1 (7, 13, 19...)
+      checkpoints = checkpoints.map((c) => {
+        if (c <= 1) return c;
+        if (c % 6 === 2) return c - 1; // 6n+2 -> 6n+1
+        if (c % 6 === 0) return c + 1; // boss floor -> 6n+1
+        return c;
+      });
       if (!checkpoints.includes(1)) checkpoints.unshift(1);
-      // migrate older saves: grant checkpoints already unlocked by the current best depth
-      for (let n = 7; n < (p.bestDepth ?? 1); n += 6) {
+      // grant checkpoints already unlocked by the current best depth
+      for (let n = 6; n < (p.bestDepth ?? 1); n += 6) {
         if (!checkpoints.includes(n + 1)) checkpoints.push(n + 1);
       }
       checkpoints = Array.from(new Set(checkpoints)).sort((a, b) => a - b);
@@ -940,7 +945,7 @@ export default function App() {
       {tab === 'dungeon' && (
         <div className="panel">
           <h3>Enter a dungeon</h3>
-          <p className="muted small">Boss room on every 6th floor; the safe zone is right after it; entering a safe zone unlocks teleport to the floor after it (8, 14, 20…).</p>
+          <p className="muted small">Boss room on every 6th floor (6, 12, 18…). Defeating it leads to a safe zone, then to floor 7, 13, 19… — entering the safe zone unlocks teleport to that next floor.</p>
           <div className="depth-picker">
             {(player.checkpoints ?? [1]).map((d) => (
               <button key={d} className={startDepth === d ? 'active' : ''} onClick={() => setStartDepth(d)}>

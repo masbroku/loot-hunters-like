@@ -505,8 +505,7 @@ export class RunEngine {
     this.safeZone = null;
     const def = dungeonForDepth(this.depth);
     const bossFloor = this.isBossFloor();
-    const safeFloor = this.floor > 1 && this.floor % 6 === 1;
-    this.walls = (bossFloor || safeFloor) ? generateArena(COLS, ROWS) : generateMaze(COLS, ROWS, this.rng);
+    this.walls = bossFloor ? generateArena(COLS, ROWS) : generateMaze(COLS, ROWS, this.rng);
 
     // collect open tiles (excluding hero)
     const open: [number, number][] = [];
@@ -540,33 +539,17 @@ export class RunEngine {
     this.gate = { x: gateTile[0], y: gateTile[1] };
     used.add(k(gateTile[0], gateTile[1]));
 
-    // boss floors: solo boss in an open arena; safe floors: empty room, no maze; normal: mobs
+    // boss floors: solo boss in an open arena; normal floors: mobs
     if (bossFloor) {
       const bossSpot = takeSpot();
       this.enemies.push(this.makeEnemy(def.boss, bossSpot[0], bossSpot[1], 0));
-    } else if (!safeFloor) {
+    } else {
       const num = Math.min(6, 2 + Math.floor(this.depth / 3));
       for (let i = 0; i < num; i++) {
         const id = pick(this.rng, def.mobs);
         const [sx, sy] = takeSpot();
         this.enemies.push(this.makeEnemy(id, sx, sy, i));
       }
-    }
-
-    if (safeFloor) {
-      // arriving from the boss gate drops you straight into the safe zone
-      this.floorCleared = true;
-      this.safeZone = { x: this.hero.x, y: this.hero.y };
-      this.safeZoneTriggered = true;
-      this.safeZoneOpen = true;
-      this.paused = true;
-      if (!this.player.checkpoints) this.player.checkpoints = [1];
-      if (!this.player.checkpoints.includes(this.depth + 1)) {
-        this.player.checkpoints.push(this.depth + 1);
-        this.player.checkpoints.sort((a, b) => a - b);
-        this.addLog(`Teleport unlocked: depth ${this.depth + 1} (floor after the safe zone).`);
-      }
-      this.addLog('Safe zone reached. Rest and trade here.');
     }
   }
 
@@ -754,8 +737,7 @@ export class RunEngine {
     this.addLog(`Floor cleared: +${loot.gold} gold`);
   }
 
-  descend() {
-    if (!this.floorCleared || this.dead) return;
+  advanceFloor() {
     this.floor += 1;
     this.depth += 1;
     this.floorCleared = false;
@@ -767,6 +749,25 @@ export class RunEngine {
     this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + Math.round(this.hero.maxHp * 0.12));
     this.hero.mana = Math.min(this.hero.maxMana, this.hero.mana + Math.round(this.hero.maxMana * 0.2));
     this.spawnFloor();
+  }
+
+  descend() {
+    if (!this.floorCleared || this.dead) return;
+    if (this.isBossFloor()) {
+      // the safe zone is an interstitial after the boss floor; the next floor is 6n+1
+      this.safeZoneOpen = true;
+      this.paused = true;
+      const next = this.depth + 1;
+      if (!this.player.checkpoints) this.player.checkpoints = [1];
+      if (!this.player.checkpoints.includes(next)) {
+        this.player.checkpoints.push(next);
+        this.player.checkpoints.sort((a, b) => a - b);
+        this.addLog(`Teleport unlocked: depth ${next} (floor after the boss).`);
+      }
+      this.addLog('Safe zone reached. Rest and trade here.');
+      return;
+    }
+    this.advanceFloor();
   }
 
   refreshStats() {
@@ -1002,9 +1003,9 @@ export class RunEngine {
   closeSafeZone() {
     this.safeZoneOpen = false;
     this.paused = false;
-    // leaving the safe zone takes the hero straight to the next floor
-    if (this.floorCleared && !this.dead) {
-      this.descend();
+    // leaving the safe zone after a boss floor moves straight to floor 6n+1
+    if (this.floorCleared && !this.dead && this.isBossFloor()) {
+      this.advanceFloor();
     }
   }
 
