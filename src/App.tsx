@@ -5,7 +5,7 @@ import {
   gainXp, makeDefaultPlayer, newRun, sellValue, treePointsAvailable,
 } from './game/sim';
 import {
-  DUNGEONS, RARITY_COLOR, SKILLS, SKILL_LIST, TREE_NODES, dungeonForDepth, xpForLevel,
+  DUNGEONS, RARITY_COLOR, SKILLS, SKILL_LIST, TREE_MAP, TREE_NODES, dungeonForDepth, xpForLevel,
 } from './game/data';
 import type { AttrKey, Item, ManualInput, PlayerData, RunSnapshot, Slot } from './game/types';
 import { EMPTY_INPUT } from './game/types';
@@ -32,6 +32,10 @@ function loadPlayer(): PlayerData {
 
 function itemSummary(item: Item): string {
   if (item.kind === 'skillbook') {
+    if (item.treeNodeId) {
+      const n = TREE_MAP[item.treeNodeId];
+      return n ? `Passive: ${n.name} — ${n.desc}` : 'Passive skillbook';
+    }
     const s = SKILLS[item.skillId ?? ''];
     return s ? `Learn: ${s.name} — ${s.desc}` : 'Skillbook';
   }
@@ -47,6 +51,17 @@ function itemSummary(item: Item): string {
     if (b.magicArmor) parts.push(`+${b.magicArmor} m.armor`);
   }
   return parts.slice(0, 4).join(' · ') || 'no bonus';
+}
+
+function canLearn(item: Item, p: PlayerData): boolean {
+  if (item.kind !== 'skillbook') return false;
+  if (item.skillId) return !p.learnedSkills.includes(item.skillId);
+  if (item.treeNodeId) {
+    if (p.treeNodes.includes(item.treeNodeId)) return false;
+    const n = TREE_MAP[item.treeNodeId];
+    return !!n && (!n.requires || p.treeNodes.includes(n.requires));
+  }
+  return false;
 }
 
 function ItemRow({ item, actions }: { item: Item; actions?: React.ReactNode }) {
@@ -69,6 +84,7 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<RunSnapshot | null>(null);
   const [showBag, setShowBag] = useState(false);
   const [startDepth, setStartDepth] = useState(1);
+  const [pending, setPending] = useState<Record<AttrKey, number>>({ vit: 0, str: 0, dex: 0, int: 0 });
   const engineRef = useRef<RunEngine | null>(null);
   const inputRef = useRef<ManualInput>({ ...EMPTY_INPUT });
 
@@ -79,12 +95,35 @@ export default function App() {
   useEffect(() => { setStartDepth(Math.max(1, player.bestDepth)); }, [player.bestDepth]);
 
   // ---------- Town helpers ----------
-  const stats = useMemo(() => deriveStats(player), [player]);
+  const sumPending = pending.vit + pending.str + pending.dex + pending.int;
+  const previewSpent = {
+    vit: (player.spent.vit ?? 0) + pending.vit,
+    str: (player.spent.str ?? 0) + pending.str,
+    dex: (player.spent.dex ?? 0) + pending.dex,
+    int: (player.spent.int ?? 0) + pending.int,
+  };
+  const stats = useMemo(
+    () => deriveStats({ ...player, spent: previewSpent, attrPoints: player.attrPoints - sumPending }),
+    [player, pending],
+  );
 
-  const allocate = (k: AttrKey) => {
-    setPlayer((p) => p.attrPoints <= 0 ? p : {
-      ...p, attrPoints: p.attrPoints - 1, spent: { ...p.spent, [k]: (p.spent[k] ?? 0) + 1 },
+  const plusAttr = (k: AttrKey) => {
+    if (player.attrPoints - sumPending <= 0) return;
+    setPending((p) => ({ ...p, [k]: p[k] + 1 }));
+  };
+  const minusAttr = (k: AttrKey) => {
+    if ((player.spent[k] ?? 0) + pending[k] <= 0) return;
+    setPending((p) => ({ ...p, [k]: p[k] - 1 }));
+  };
+  const resetPending = () => setPending({ vit: 0, str: 0, dex: 0, int: 0 });
+  const applyAttrs = () => {
+    if (sumPending === 0) return;
+    setPlayer((p) => {
+      const spent = { ...p.spent };
+      for (const k of ATTRS) spent[k] = (p.spent[k] ?? 0) + pending[k];
+      return { ...p, spent, attrPoints: p.attrPoints - sumPending };
     });
+    resetPending();
   };
 
   const sellStashItem = (uid: string) => {
@@ -98,12 +137,19 @@ export default function App() {
   const learnSkill = (uid: string) => {
     setPlayer((p) => {
       const it = p.stash.find((x) => x.uid === uid);
-      if (!it || it.kind !== 'skillbook' || !it.skillId) return p;
-      if (p.learnedSkills.includes(it.skillId)) return p;
-      return {
-        ...p, stash: p.stash.filter((x) => x.uid !== uid),
-        learnedSkills: [...p.learnedSkills, it.skillId],
-      };
+      if (!it || it.kind !== 'skillbook') return p;
+      const stash = p.stash.filter((x) => x.uid !== uid);
+      if (it.skillId) {
+        if (p.learnedSkills.includes(it.skillId)) return p;
+        return { ...p, stash, learnedSkills: [...p.learnedSkills, it.skillId] };
+      }
+      if (it.treeNodeId) {
+        const node = TREE_MAP[it.treeNodeId];
+        if (!node || p.treeNodes.includes(it.treeNodeId)) return p;
+        if (node.requires && !p.treeNodes.includes(node.requires)) return p;
+        return { ...p, stash, treeNodes: [...p.treeNodes, it.treeNodeId] };
+      }
+      return p;
     });
   };
 
@@ -137,10 +183,6 @@ export default function App() {
     });
   };
 
-  const unlockNode = (id: string) => {
-    setPlayer((p) => canUnlockNode(p, id) ? { ...p, treeNodes: [...p.treeNodes, id] } : p);
-  };
-
   const respec = () => {
     setPlayer((p) => {
       const cost = 25 + p.level * 5;
@@ -148,11 +190,20 @@ export default function App() {
       const points = p.attrPoints + Object.values(p.spent).reduce((a, b) => a + b, 0);
       return { ...p, gold: p.gold - cost, attrPoints: points, spent: { vit: 0, str: 0, dex: 0, int: 0 } };
     });
+    resetPending();
   };
 
   // ---------- Run ----------
   const beginRun = (depth: number) => {
-    const eng = newRun(player, depth);
+    let p = player;
+    if (sumPending !== 0) {
+      const spent = { ...player.spent };
+      for (const k of ATTRS) spent[k] = (player.spent[k] ?? 0) + pending[k];
+      p = { ...player, spent, attrPoints: player.attrPoints - sumPending };
+      setPlayer(p);
+      resetPending();
+    }
+    const eng = newRun(p, depth);
     engineRef.current = eng;
     inputRef.current = { ...EMPTY_INPUT };
     setSnapshot(eng.snapshot());
@@ -216,11 +267,19 @@ export default function App() {
 
   const learnInRun = (item: Item) => {
     const eng = engineRef.current;
-    if (!eng || item.kind !== 'skillbook' || !item.skillId) return;
-    if (eng.player.learnedSkills.includes(item.skillId)) return;
-    eng.player.learnedSkills = [...eng.player.learnedSkills, item.skillId];
+    if (!eng || item.kind !== 'skillbook') return;
+    const p = eng.player;
+    if (item.skillId) {
+      if (p.learnedSkills.includes(item.skillId)) return;
+      p.learnedSkills = [...p.learnedSkills, item.skillId];
+    } else if (item.treeNodeId) {
+      const node = TREE_MAP[item.treeNodeId];
+      if (!node || p.treeNodes.includes(item.treeNodeId)) return;
+      if (node.requires && !p.treeNodes.includes(node.requires)) return;
+      p.treeNodes = [...p.treeNodes, item.treeNodeId];
+    } else return;
     eng.bag = eng.bag.filter((x) => x.uid !== item.uid);
-    setPlayer({ ...eng.player });
+    setPlayer({ ...p });
     setSnapshot(eng.snapshot());
   };
 
@@ -281,7 +340,6 @@ export default function App() {
     const eng = engineRef.current!;
     const hpPct = snapshot.hero ? (snapshot.hero.hp / snapshot.hero.maxHp) * 100 : 0;
     const mpPct = snapshot.hero && snapshot.hero.maxMana ? ((snapshot.hero.mana ?? 0) / snapshot.hero.maxMana) * 100 : 0;
-    const unlearned = eng.unlearnedSkills.length;
     return (
       <div className="app run-screen">
         <div className="topbar">
@@ -339,7 +397,7 @@ export default function App() {
                   <ItemRow key={it.uid} item={it} actions={
                     <>
                       {it.kind === 'gear' && <button onClick={() => equipInRun(it)}>Equip</button>}
-                      {it.kind === 'skillbook' && !player.learnedSkills.includes(it.skillId ?? '') && (
+                      {canLearn(it, player) && (
                         <button onClick={() => learnInRun(it)}>Learn</button>
                       )}
                       <button onClick={() => dismissInRun(it)}>Dismiss</button>
@@ -378,7 +436,7 @@ export default function App() {
                   <ItemRow key={it.uid} item={it} actions={
                     <>
                       {it.kind === 'gear' && <button onClick={() => equipInRun(it)}>Equip</button>}
-                      {it.kind === 'skillbook' && !player.learnedSkills.includes(it.skillId ?? '') && (
+                      {canLearn(it, player) && (
                         <button onClick={() => learnInRun(it)}>Learn</button>
                       )}
                       <button onClick={() => dismissInRun(it)}>Dismiss</button>
@@ -423,21 +481,27 @@ export default function App() {
       {tab === 'hero' && (
         <div className="panel">
           <section>
-            <h3>Attributes <span className="muted">({player.attrPoints} points)</span></h3>
+            <h3>Attributes <span className="muted">({player.attrPoints - sumPending} points free)</span></h3>
             <div className="attr-grid">
               {ATTRS.map((k) => {
-                const total = 5 + (player.spent[k] ?? 0);
+                const total = 5 + (player.spent[k] ?? 0) + pending[k];
                 return (
                   <div key={k} className="attr-card">
                     <div className="attr-head">
                       <strong>{ATTR_LABEL[k]}</strong>
+                      <button disabled={(player.spent[k] ?? 0) + pending[k] <= 0} onClick={() => minusAttr(k)}>-</button>
                       <span className="attr-val">{total}</span>
-                      <button disabled={player.attrPoints <= 0} onClick={() => allocate(k)}>+</button>
+                      <button disabled={player.attrPoints - sumPending <= 0} onClick={() => plusAttr(k)}>+</button>
                     </div>
                     <div className="muted small">{ATTR_DESC[k]}</div>
                   </div>
                 );
               })}
+            </div>
+            <div className="attr-actions">
+              <button className="primary" disabled={sumPending === 0} onClick={applyAttrs}>Apply changes</button>
+              <button disabled={sumPending === 0} onClick={resetPending}>Reset</button>
+              <span className="muted small">{sumPending >= 0 ? `${sumPending} pending` : `${-sumPending} refunded`}</span>
             </div>
             <div className="derived">
               <span>HP {stats.maxHp}</span>
@@ -499,7 +563,7 @@ export default function App() {
               <ItemRow key={it.uid} item={it} actions={
                 <>
                   {it.kind === 'gear' && <button onClick={() => equipFromStash(it.uid)}>Equip</button>}
-                  {it.kind === 'skillbook' && !player.learnedSkills.includes(it.skillId ?? '') && (
+                  {canLearn(it, player) && (
                     <button onClick={() => learnSkill(it.uid)}>Learn</button>
                   )}
                   <button onClick={() => sellStashItem(it.uid)}>Sell {sellValue(it)}g</button>
@@ -512,20 +576,28 @@ export default function App() {
 
       {tab === 'tree' && (
         <div className="panel">
-          <h3>Skill Tree <span className="muted">({treePts} points)</span></h3>
+          <h3>Skill Tree <span className="muted">({player.treeNodes.length}/{TREE_NODES.length} unlocked)</span></h3>
+          <p className="muted small">Passives are learned only from Tomes found in dungeons. Find the matching book, then consume it in your Bag.</p>
           <div className="tree-list">
             {TREE_NODES.map((n) => {
               const owned = player.treeNodes.includes(n.id);
-              const locked = n.requires && !player.treeNodes.includes(n.requires);
+              const locked = !!n.requires && !player.treeNodes.includes(n.requires);
+              const book = player.stash.find((it) => it.kind === 'skillbook' && it.treeNodeId === n.id);
               return (
                 <div key={n.id} className={`tree-node ${owned ? 'owned' : ''} ${locked ? 'locked' : ''}`}>
                   <div>
-                    <strong>{n.name}</strong> <span className="muted small">cost {n.cost}{n.requires ? ` · needs ${n.requires}` : ''}</span>
+                    <strong>{n.name}</strong> <span className="muted small">{n.requires ? `needs ${n.requires}` : ''}</span>
                     <div className="muted small">{n.desc}</div>
                   </div>
-                  <button disabled={owned || locked || !canUnlockNode(player, n.id)} onClick={() => unlockNode(n.id)}>
-                    {owned ? 'Owned' : 'Learn'}
-                  </button>
+                  {owned ? (
+                    <span className="muted small">Owned</span>
+                  ) : locked ? (
+                    <span className="muted small">Locked</span>
+                  ) : book ? (
+                    <button onClick={() => learnSkill(book.uid)}>Use skillbook</button>
+                  ) : (
+                    <span className="muted small">needs skillbook</span>
+                  )}
                 </div>
               );
             })}

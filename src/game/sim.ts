@@ -1,6 +1,6 @@
 import {
   DUNGEONS, ENEMIES, ITEM_BASES, RARITIES, RARITY_AFFIX_COUNT,
-  RARITY_MULT, RARITY_VALUE, SKILLS, TREE_MAP, dungeonForDepth, xpForLevel,
+  RARITY_MULT, RARITY_VALUE, SKILLS, TREE_MAP, TREE_NODES, dungeonForDepth, xpForLevel,
 } from './data';
 import type {
   Affix, AttrKey, BonusKey, DerivedStats, DungeonDef, EnemyDef, Item, ItemBase,
@@ -241,16 +241,27 @@ export function rollGear(depth: number, rng: RNG, slot?: Slot): Item {
   return makeItem(base, depth, rarity, rng);
 }
 
-export function rollSkillbook(depth: number, unlearned: string[], rng: RNG): Item | null {
-  if (!unlearned.length) return null;
-  const skillId = pick(rng, unlearned);
-  const s = SKILLS[skillId];
-  const item: Item = {
-    uid: uid(), kind: 'skillbook', baseId: 'skillbook', name: `Skillbook: ${s.name}`,
-    rarity: 'rare', power: 20 + depth * 2, floor: depth, attrs: {}, bonuses: {},
-    affixes: [], skillId,
+export interface BookPoolEntry { type: 'skill' | 'node'; id: string; }
+
+export function rollSkillbook(depth: number, pool: BookPoolEntry[], rng: RNG): Item | null {
+  if (!pool.length) return null;
+  const entry = pick(rng, pool);
+  if (entry.type === 'skill') {
+    const s = SKILLS[entry.id];
+    if (!s) return null;
+    return {
+      uid: uid(), kind: 'skillbook', baseId: 'skillbook', name: `Skillbook: ${s.name}`,
+      rarity: 'rare', power: 20 + depth * 2, floor: depth, attrs: {}, bonuses: {},
+      affixes: [], skillId: entry.id,
+    };
+  }
+  const n = TREE_MAP[entry.id];
+  if (!n) return null;
+  return {
+    uid: uid(), kind: 'skillbook', baseId: 'skillbook', name: `Tome: ${n.name}`,
+    rarity: 'epic', power: 24 + depth * 2, floor: depth, attrs: {}, bonuses: {},
+    affixes: [], treeNodeId: entry.id,
   };
-  return item;
 }
 
 export interface LootResult {
@@ -260,7 +271,7 @@ export interface LootResult {
   convertedCount: number;
 }
 
-export function rollLoot(depth: number, unlearned: string[], rng: RNG, bonusPity = 0): LootResult {
+export function rollLoot(depth: number, unlearned: BookPoolEntry[], rng: RNG, bonusPity = 0): LootResult {
   const weights = [30, 30, 30, 10];
   let total = 100;
   let r = rng() * total;
@@ -273,7 +284,7 @@ export function rollLoot(depth: number, unlearned: string[], rng: RNG, bonusPity
 
   for (let i = 0; i < count; i++) {
     // chance for a skillbook
-    if (unlearned.length && rng() < 0.16 + bonusPity) {
+    if (unlearned.length && rng() < 0.18 + bonusPity) {
       const book = rollSkillbook(depth, unlearned, rng);
       if (book) { kept.push(book); continue; }
     }
@@ -526,7 +537,7 @@ export class RunEngine {
   onFloorCleared() {
     if (this.floorCleared) return;
     this.floorCleared = true;
-    const loot = rollLoot(this.depth, this.unlearnedSkills(), this.rng, 0);
+    const loot = rollLoot(this.depth, this.unlearnedBooks(), this.rng, 0);
     this.lastLoot = loot.items;
     this.floorsClearedCount += 1;
     this.goldFound += loot.gold;
@@ -569,9 +580,18 @@ export class RunEngine {
     this.hero.mana = Math.min(this.hero.mana, this.hero.maxMana);
   }
 
-  unlearnedSkills(): string[] {
+  unlearnedBooks(): BookPoolEntry[] {
     const learned = new Set(this.player.learnedSkills);
-    return Object.keys(SKILLS).filter((id) => !learned.has(id));
+    const owned = new Set(this.player.treeNodes);
+    const pool: BookPoolEntry[] = Object.keys(SKILLS)
+      .filter((id) => !learned.has(id))
+      .map((id) => ({ type: 'skill' as const, id }));
+    for (const n of TREE_NODES) {
+      if (owned.has(n.id)) continue;
+      if (n.requires && !owned.has(n.requires)) continue;
+      pool.push({ type: 'node', id: n.id });
+    }
+    return pool;
   }
 
   enemyAttack(e: Fighter) {

@@ -46,6 +46,7 @@ export interface Item {
   bonuses: Partial<Record<BonusKey, number>>;
   affixes: Affix[];
   skillId?: string; // for skillbooks
+  treeNodeId?: string; // for passive-tree skillbooks
   base?: ItemBase;
 }
 

@@ -91,3 +91,5 @@ h3 { margin: 0 0 8px; font-size: 15px; color: #ffd9a0; }
 .tree-node.owned { border-color: var(--gold); }
 .tree-node.locked { opacity: .5; }
 .depth-picker { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.attr-actions { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
+.attr-actions .muted { margin-left: auto; }
