@@ -88,6 +88,7 @@ export default function App() {
   const [pending, setPending] = useState<Record<AttrKey, number>>({ vit: 0, str: 0, dex: 0, int: 0 });
   const [equipConfirm, setEquipConfirm] = useState<{ item: Item; old: Item; source: 'stash' | 'run' } | null>(null);
   const [gateDismissed, setGateDismissed] = useState(false);
+  const [gatePrompt, setGatePrompt] = useState(false);
   const [skillReplaceFor, setSkillReplaceFor] = useState<string | null>(null);
   const [skillReplaceTarget, setSkillReplaceTarget] = useState<string | null>(null);
   const engineRef = useRef<RunEngine | null>(null);
@@ -99,6 +100,17 @@ export default function App() {
 
   useEffect(() => { setStartDepth(Math.max(1, player.bestDepth)); }, [player.bestDepth]);
   useEffect(() => { if (snapshot && !snapshot.atGate) setGateDismissed(false); }, [snapshot?.atGate]);
+  useEffect(() => {
+    if (!snapshot || snapshot.dead || snapshot.safeZoneOpen || showBag) return;
+    if (snapshot.atGate && !snapshot.floorCleared && !gateDismissed) {
+      const eng = engineRef.current;
+      if (eng && !eng.paused) {
+        eng.paused = true;
+        setSnapshot(eng.snapshot());
+      }
+      setGatePrompt(true);
+    }
+  }, [snapshot?.atGate, snapshot?.floorCleared, snapshot?.dead, snapshot?.safeZoneOpen, showBag, gateDismissed]);
   useEffect(() => {
     if (snapshot?.floorCleared && snapshot.bag.length > 0) setShowBag(true);
   }, [snapshot?.floorCleared]);
@@ -302,12 +314,24 @@ export default function App() {
     const eng = engineRef.current;
     if (!eng) return;
     setGateDismissed(true);
+    setGatePrompt(false);
+    eng.paused = false;
     if (eng.floorCleared) {
       eng.descend();
       setSnapshot(eng.snapshot());
     } else {
       eng.mode = 'auto';
       eng.huntMode = true;
+      setSnapshot(eng.snapshot());
+    }
+  };
+
+  const notYetGate = () => {
+    const eng = engineRef.current;
+    setGateDismissed(true);
+    setGatePrompt(false);
+    if (eng) {
+      if (!eng.safeZoneOpen) eng.paused = false;
       setSnapshot(eng.snapshot());
     }
   };
@@ -581,14 +605,14 @@ export default function App() {
           </div>
         )}
 
-        {snapshot.atGate && !snapshot.floorCleared && !gateDismissed && !snapshot.dead && !snapshot.safeZoneOpen && !showBag && (
+        {gatePrompt && !snapshot.dead && !snapshot.safeZoneOpen && !showBag && (
           <div className="modal-backdrop">
             <div className="modal">
               <h3>The gate is guarded</h3>
               <p>Enemies still remain on this floor. The hero will hunt them, defeat the floor boss, then return to the gate and descend.</p>
               <div className="modal-actions">
                 <button className="primary" onClick={enterGate}>Hunt monsters & return</button>
-                <button onClick={() => setGateDismissed(true)}>Not yet</button>
+                <button onClick={notYetGate}>Not yet</button>
               </div>
             </div>
           </div>
