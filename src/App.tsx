@@ -24,7 +24,8 @@ function loadPlayer(): PlayerData {
     if (raw) {
       const p = JSON.parse(raw) as PlayerData;
       const base = makeDefaultPlayer();
-      return { ...base, ...p, spent: { ...base.spent, ...(p.spent ?? {}) }, equipment: p.equipment ?? {}, stash: p.stash ?? [] };
+      const equipment = p.equipment && Object.keys(p.equipment).length > 0 ? p.equipment : base.equipment;
+      return { ...base, ...p, spent: { ...base.spent, ...(p.spent ?? {}) }, equipment, stash: p.stash ?? [] };
     }
   } catch { /* ignore */ }
   return makeDefaultPlayer();
