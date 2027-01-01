@@ -25,7 +25,14 @@ function loadPlayer(): PlayerData {
       const p = JSON.parse(raw) as PlayerData;
       const base = makeDefaultPlayer();
       const equipment = p.equipment && Object.keys(p.equipment).length > 0 ? p.equipment : base.equipment;
-      return { ...base, ...p, spent: { ...base.spent, ...(p.spent ?? {}) }, equipment, stash: p.stash ?? [] };
+      let checkpoints = Array.isArray(p.checkpoints) && p.checkpoints.length ? [...p.checkpoints] : [1];
+      if (!checkpoints.includes(1)) checkpoints.unshift(1);
+      // migrate older saves: grant checkpoint floors already passed
+      for (let n = 6; n < (p.bestDepth ?? 1); n += 6) {
+        if (!checkpoints.includes(n + 1)) checkpoints.push(n + 1);
+      }
+      checkpoints = Array.from(new Set(checkpoints)).sort((a, b) => a - b);
+      return { ...base, ...p, spent: { ...base.spent, ...(p.spent ?? {}) }, equipment, checkpoints, stash: p.stash ?? [] };
     }
   } catch { /* ignore */ }
   return makeDefaultPlayer();
@@ -98,7 +105,10 @@ export default function App() {
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(player)); } catch { /* ignore */ }
   }, [player]);
 
-  useEffect(() => { setStartDepth(Math.max(1, player.bestDepth)); }, [player.bestDepth]);
+  useEffect(() => {
+    const cps = player.checkpoints ?? [1];
+    setStartDepth(cps[cps.length - 1] ?? 1);
+  }, [player.checkpoints]);
   useEffect(() => { if (snapshot && !snapshot.atGate) setGateDismissed(false); }, [snapshot?.atGate]);
   useEffect(() => {
     if (!snapshot || snapshot.dead || snapshot.safeZoneOpen || showBag) return;
@@ -261,6 +271,7 @@ export default function App() {
 
   // ---------- Run ----------
   const beginRun = (depth: number) => {
+    if (!(player.checkpoints ?? [1]).includes(depth)) depth = 1;
     let p = player;
     if (sumPending !== 0) {
       const spent = { ...player.spent };
@@ -836,8 +847,9 @@ export default function App() {
       {tab === 'dungeon' && (
         <div className="panel">
           <h3>Enter a dungeon</h3>
+          <p className="muted small">Checkpoints unlock by entering a safe zone (every 6th floor → start at 6n+1).</p>
           <div className="depth-picker">
-            {Array.from({ length: Math.max(1, player.bestDepth) }, (_, i) => i + 1).map((d) => (
+            {(player.checkpoints ?? [1]).map((d) => (
               <button key={d} className={startDepth === d ? 'active' : ''} onClick={() => setStartDepth(d)}>
                 Depth {d}
               </button>

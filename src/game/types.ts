@@ -125,6 +125,7 @@ export interface PlayerData {
   equipment: Partial<Record<Slot, Item>>;
   stash: Item[];
   bestDepth: number;
+  checkpoints: number[]; // unlocked start floors (1 and safe-zone floors 6n+1)
   kills: number;
 }
 

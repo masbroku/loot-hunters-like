@@ -39,6 +39,7 @@ export function makeDefaultPlayer(): PlayerData {
     equipment: makeStarterGear(),
     stash: [],
     bestDepth: 1,
+    checkpoints: [1],
     kills: 0,
   };
 }
@@ -434,7 +435,7 @@ export class RunEngine {
     this.player = player;
     this.stats = deriveStats(player);
     this.depth = depth;
-    this.floor = 1;
+    this.floor = depth;
     this.rng = rng;
     this.walls = generateMaze(COLS, ROWS, rng);
     this.hero = {
@@ -909,6 +910,13 @@ export class RunEngine {
       this.safeZoneTriggered = true;
       this.safeZoneOpen = true;
       this.paused = true;
+      // entering a safe zone unlocks the floor after it as a teleport checkpoint (6n+1)
+      if (!this.player.checkpoints) this.player.checkpoints = [1];
+      if (!this.player.checkpoints.includes(this.depth + 1)) {
+        this.player.checkpoints.push(this.depth + 1);
+        this.player.checkpoints.sort((a, b) => a - b);
+        this.addLog(`Checkpoint unlocked: depth ${this.depth + 1}.`);
+      }
       this.addLog('Safe zone reached. Rest and trade here.');
     }
     // no enemies left: stepping onto the gate descends automatically (no confirmation needed)
