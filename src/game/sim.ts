@@ -488,14 +488,14 @@ export class RunEngine {
       this.enemies.push(this.makeEnemy(id, sx, sy, i + 1));
     }
 
-    // every 3rd floor: teleport rune; every 6th floor: safe zone
-    if (this.floor % 3 === 0) {
-      const s = takeSpot();
-      this.teleport = { x: s[0], y: s[1] };
-    }
+    // every 6th floor: safe zone; every 3rd floor rune (when a safe zone exists) warps to it
     if (this.floor % 6 === 0) {
       const s = takeSpot();
       this.safeZone = { x: s[0], y: s[1] };
+    }
+    if (this.floor % 3 === 0 && this.safeZone) {
+      const s = takeSpot();
+      this.teleport = { x: s[0], y: s[1] };
     }
   }
 
@@ -883,11 +883,12 @@ export class RunEngine {
     if (!this.dead) this.tickEnemies();
     this.tickFields();
 
-    // teleport rune: warp to gate
-    if (!this.dead && this.teleport && this.hero.x === this.teleport.x && this.hero.y === this.teleport.y) {
-      this.hero.x = this.gate.x;
-      this.hero.y = this.gate.y;
-      this.addLog('Teleport rune warps the hero to the gate.');
+    // teleport rune: warp to the safe zone
+    if (!this.dead && this.teleport && this.safeZone
+      && this.hero.x === this.teleport.x && this.hero.y === this.teleport.y) {
+      this.hero.x = this.safeZone.x;
+      this.hero.y = this.safeZone.y;
+      this.addLog('Teleport rune warps the hero to the safe zone.');
     }
     // safe zone: once per floor, freezes the run until closed
     if (!this.dead && this.safeZone && !this.safeZoneTriggered
