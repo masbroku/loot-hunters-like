@@ -36,7 +36,7 @@ export function makeDefaultPlayer(): PlayerData {
     learnedSkills: [],
     loadout: [],
     treeNodes: [],
-    equipment: {},
+    equipment: makeStarterGear(),
     stash: [],
     bestDepth: 1,
     kills: 0,
@@ -234,6 +234,18 @@ export function makeItem(base: ItemBase, depth: number, rarity: Rarity, rng: RNG
   return item;
 }
 
+export function makeStarterGear(): Partial<Record<Slot, Item>> {
+  const rng = makeRng(1337);
+  const eq: Partial<Record<Slot, Item>> = {};
+  for (const id of ['rusty_blade', 'cloth_hood', 'leather_tunic', 'leather_boots']) {
+    const base = ITEM_BASES.find((b) => b.id === id);
+    if (!base) continue;
+    const it = makeItem(base, 1, 'common', rng);
+    eq[base.slot] = it;
+  }
+  return eq;
+}
+
 export function rollGear(depth: number, rng: RNG, slot?: Slot): Item {
   const bases = baseEligible(depth, ITEM_BASES).filter((b) => !slot || b.slot === slot);
   const base = pick(rng, bases.length ? bases : ITEM_BASES);
@@ -347,8 +359,8 @@ function dist(ax: number, ay: number, bx: number, by: number): number {
   return Math.abs(ax - bx) + Math.abs(ay - by);
 }
 
-export function depthHp(depth: number): number { return 34 * Math.pow(1.16, depth); }
-export function depthDmg(depth: number): number { return 3.4 * Math.pow(1.13, depth); }
+export function depthHp(depth: number): number { return 30 * Math.pow(1.15, Math.max(0, depth - 1)); }
+export function depthDmg(depth: number): number { return 2.6 * Math.pow(1.12, Math.max(0, depth - 1)); }
 
 export function generateMaze(cols: number, rows: number, rng: RNG): boolean[][] {
   // true = wall. Recursive-backtracker on odd cells, then knock a few extra openings.
@@ -501,8 +513,9 @@ export class RunEngine {
 
   makeEnemy(id: string, x: number, y: number, i: number): Fighter {
     const def = ENEMIES[id] ?? ENEMIES.rat;
-    const tierHp = def.tier === 'boss' ? 2.5 : def.tier === 'elite' ? 1.5 : 1;
-    const tierDpt = def.tier === 'boss' ? 1.75 : def.tier === 'elite' ? 1.25 : 1;
+    const earlyBoss = def.tier === 'boss' && this.depth <= 2;
+    const tierHp = def.tier === 'boss' ? (earlyBoss ? 1.5 : 2.1) : def.tier === 'elite' ? 1.35 : 1;
+    const tierDpt = def.tier === 'boss' ? (earlyBoss ? 1.1 : 1.55) : def.tier === 'elite' ? 1.15 : 1;
     const roleDur = def.role === 'tanque' ? 1.6 : def.role === 'bruto' ? 1.25 : def.role === 'combatente' ? 1 : 0.85;
     const hp = Math.round(depthHp(this.depth) * tierHp * roleDur * (0.85 + this.rng() * 0.3));
     return {
