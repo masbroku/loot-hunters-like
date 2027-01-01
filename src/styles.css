@@ -101,3 +101,4 @@ h3 { margin: 0 0 8px; font-size: 15px; color: #ffd9a0; }
 .diff-table .pos { color: var(--green); }
 .diff-table .neg { color: var(--red); }
 @media (max-width: 520px) { .compare-grid { grid-template-columns: 1fr; } }
+.notice { margin-top: 6px; padding: 5px 8px; font-size: 12px; color: #ffd07a; background: #2a2114; border: 1px solid #5a4526; border-radius: 4px; }

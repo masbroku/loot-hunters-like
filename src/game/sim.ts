@@ -411,6 +411,12 @@ export class RunEngine {
   events: RunEvent[] = [];
   rng: RNG;
   walls: boolean[][] = [];
+  gate = { x: 1, y: 1 };
+  teleport: { x: number; y: number } | null = null;
+  safeZone: { x: number; y: number } | null = null;
+  huntMode = false;
+  safeZoneOpen = false;
+  safeZoneTriggered = false;
 
   constructor(player: PlayerData, depth: number, rng: RNG = makeRng()) {
     this.player = player;
@@ -433,9 +439,14 @@ export class RunEngine {
   spawnFloor() {
     this.enemies = [];
     this.floorCleared = false;
+    this.huntMode = false;
+    this.safeZoneOpen = false;
+    this.safeZoneTriggered = false;
+    this.teleport = null;
+    this.safeZone = null;
     const def = dungeonForDepth(this.depth);
-    const num = Math.min(8, 2 + Math.floor(this.depth / 2));
-    // collect open tiles, preferring spots away from the hero
+
+    // collect open tiles (excluding hero)
     const open: [number, number][] = [];
     for (let y = 0; y < this.rows; y++) {
       for (let x = 0; x < this.cols; x++) {
@@ -444,18 +455,47 @@ export class RunEngine {
         open.push([x, y]);
       }
     }
-    // shuffle
-    for (let i = open.length - 1; i > 0; i--) {
-      const j = Math.floor(this.rng() * (i + 1));
-      [open[i], open[j]] = [open[j], open[i]];
+    const k = (x: number, y: number) => `${x},${y}`;
+    const used = new Set<string>([k(this.hero.x, this.hero.y)]);
+    const takeSpot = (): [number, number] => {
+      // prefer tiles away from the hero
+      const candidates = open.filter(([x, y]) => !used.has(k(x, y)));
+      candidates.sort((a, b) => dist(b[0], b[1], this.hero.x, this.hero.y) - dist(a[0], a[1], this.hero.x, this.hero.y));
+      // pick randomly among the farthest half
+      const pool = candidates.slice(0, Math.max(1, Math.ceil(candidates.length / 2)));
+      const t = pool.length ? pool[Math.floor(this.rng() * pool.length)] : (open[0] ?? [this.hero.x, this.hero.y]);
+      used.add(k(t[0], t[1]));
+      return t;
+    };
+
+    // gate: farthest open tile from hero
+    let gateTile: [number, number] = open[0] ?? [this.hero.x, this.hero.y];
+    let bestD = -1;
+    for (const t of open) {
+      const d = dist(t[0], t[1], this.hero.x, this.hero.y);
+      if (d > bestD) { bestD = d; gateTile = t; }
     }
-    const far = open.filter(([x, y]) => dist(x, y, this.hero.x, this.hero.y) >= 4);
-    const spots = far.length >= num ? far : open;
+    this.gate = { x: gateTile[0], y: gateTile[1] };
+    used.add(k(gateTile[0], gateTile[1]));
+
+    // floor boss is always present; mobs accompany it
+    const bossSpot = takeSpot();
+    this.enemies.push(this.makeEnemy(def.boss, bossSpot[0], bossSpot[1], 0));
+    const num = Math.min(6, 1 + Math.floor(this.depth / 2));
     for (let i = 0; i < num; i++) {
-      const id = pick(this.rng, i === num - 1 && this.depth >= def.startDepth + (def.endDepth - def.startDepth) / 2 ? [def.boss] : def.mobs);
-      const [sx, sy] = spots[i % spots.length];
-      const e = this.makeEnemy(id, sx, sy, i);
-      this.enemies.push(e);
+      const id = pick(this.rng, def.mobs);
+      const [sx, sy] = takeSpot();
+      this.enemies.push(this.makeEnemy(id, sx, sy, i + 1));
+    }
+
+    // every 3rd floor: teleport rune; every 6th floor: safe zone
+    if (this.floor % 3 === 0) {
+      const s = takeSpot();
+      this.teleport = { x: s[0], y: s[1] };
+    }
+    if (this.floor % 6 === 0) {
+      const s = takeSpot();
+      this.safeZone = { x: s[0], y: s[1] };
     }
   }
 
@@ -742,7 +782,16 @@ export class RunEngine {
 
     if (this.mode === 'auto') {
       const target = this.nearestEnemy();
-      if (!target) return;
+      if (!target) {
+        // floor is clear: walk to the gate
+        if (h.x === this.gate.x && h.y === this.gate.y) return;
+        if (moveReady) {
+          h.moveCd = st.moveEvery;
+          const step = this.nextStep(h.x, h.y, this.gate.x, this.gate.y);
+          if (step) this.moveHero(step[0], step[1]);
+        }
+        return;
+      }
       // auto heal when low
       if (h.hp < h.maxHp * 0.5) {
         const healId = this.player.loadout.find((id) => SKILLS[id]?.kind === 'heal');
@@ -826,14 +875,53 @@ export class RunEngine {
 
   step(input: ManualInput): RunResult {
     this.events = [];
-    if (this.paused || this.floorCleared || this.dead) {
+    if (this.paused || this.dead) {
       return { snapshot: this.snapshot(), events: this.events };
     }
     this.tick += 1;
     this.tickHero(input);
     if (!this.dead) this.tickEnemies();
     this.tickFields();
+
+    // teleport rune: warp to gate
+    if (!this.dead && this.teleport && this.hero.x === this.teleport.x && this.hero.y === this.teleport.y) {
+      this.hero.x = this.gate.x;
+      this.hero.y = this.gate.y;
+      this.addLog('Teleport rune warps the hero to the gate.');
+    }
+    // safe zone: once per floor, freezes the run until closed
+    if (!this.dead && this.safeZone && !this.safeZoneTriggered
+      && this.hero.x === this.safeZone.x && this.hero.y === this.safeZone.y) {
+      this.safeZoneTriggered = true;
+      this.safeZoneOpen = true;
+      this.paused = true;
+      this.addLog('Safe zone reached. Rest and trade here.');
+    }
+    // confirmed gate while monsters remained: once cleared and back at the gate, descend
+    if (this.huntMode && this.floorCleared
+      && this.hero.x === this.gate.x && this.hero.y === this.gate.y) {
+      this.huntMode = false;
+      this.descend();
+    }
     return { snapshot: this.snapshot(), events: this.events };
+  }
+
+  safeHeal() {
+    this.hero.hp = this.hero.maxHp;
+    this.hero.mana = this.hero.maxMana;
+    this.addLog('Safe zone restores you fully.');
+  }
+
+  safeSell(uid: string) {
+    const it = this.bag.find((x) => x.uid === uid);
+    if (!it) return;
+    this.bag = this.bag.filter((x) => x.uid !== uid);
+    this.goldFound += sellValue(it);
+  }
+
+  closeSafeZone() {
+    this.safeZoneOpen = false;
+    this.paused = false;
   }
 
   snapshot(): RunSnapshot {
@@ -854,6 +942,12 @@ export class RunEngine {
       mode: this.mode, paused: this.paused,
       floorCleared: this.floorCleared, dead: this.dead,
       portalOpen: this.floorCleared,
+      gate: { x: this.gate.x, y: this.gate.y },
+      teleport: this.teleport ? { ...this.teleport } : null,
+      safeZone: this.safeZone ? { ...this.safeZone } : null,
+      atGate: this.hero.x === this.gate.x && this.hero.y === this.gate.y,
+      safeZoneOpen: this.safeZoneOpen,
+      huntMode: this.huntMode,
     };
   }
 }

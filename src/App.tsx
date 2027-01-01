@@ -86,6 +86,7 @@ export default function App() {
   const [startDepth, setStartDepth] = useState(1);
   const [pending, setPending] = useState<Record<AttrKey, number>>({ vit: 0, str: 0, dex: 0, int: 0 });
   const [equipConfirm, setEquipConfirm] = useState<{ item: Item; old: Item; source: 'stash' | 'run' } | null>(null);
+  const [gateDismissed, setGateDismissed] = useState(false);
   const [skillReplaceFor, setSkillReplaceFor] = useState<string | null>(null);
   const [skillReplaceTarget, setSkillReplaceTarget] = useState<string | null>(null);
   const engineRef = useRef<RunEngine | null>(null);
@@ -96,6 +97,7 @@ export default function App() {
   }, [player]);
 
   useEffect(() => { setStartDepth(Math.max(1, player.bestDepth)); }, [player.bestDepth]);
+  useEffect(() => { if (snapshot && !snapshot.atGate) setGateDismissed(false); }, [snapshot?.atGate]);
 
   // ---------- Town helpers ----------
   const sumPending = pending.vit + pending.str + pending.dex + pending.int;
@@ -283,6 +285,40 @@ export default function App() {
     const eng = engineRef.current;
     if (!eng) return;
     eng.descend();
+    setSnapshot(eng.snapshot());
+  };
+
+  const enterGate = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    setGateDismissed(true);
+    if (eng.floorCleared) {
+      eng.descend();
+      setSnapshot(eng.snapshot());
+    } else {
+      eng.mode = 'auto';
+      eng.huntMode = true;
+      setSnapshot(eng.snapshot());
+    }
+  };
+
+  const safeHeal = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.safeHeal();
+    setSnapshot(eng.snapshot());
+  };
+  const safeSell = (uid: string) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.safeSell(uid);
+    setPlayer({ ...eng.player });
+    setSnapshot(eng.snapshot());
+  };
+  const closeSafeZone = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.closeSafeZone();
     setSnapshot(eng.snapshot());
   };
 
@@ -509,7 +545,14 @@ export default function App() {
             </button>
             <button onClick={togglePause}>{snapshot.paused ? 'Resume' : 'Pause'}</button>
             <button onClick={() => setShowBag((s) => !s)}>Bag [E]</button>
+            <button onClick={() => leaveRun(false)}>Retreat</button>
           </div>
+          {snapshot.floorCleared && !snapshot.dead && (
+            <div className="notice">Floor cleared — reach the gate to descend{snapshot.mode === 'auto' ? ' (auto-walking)' : ''}.</div>
+          )}
+          {snapshot.huntMode && !snapshot.floorCleared && (
+            <div className="notice">Hunting remaining monsters, then returning to the gate…</div>
+          )}
         </div>
 
         <div className="canvas-wrap">
@@ -529,30 +572,43 @@ export default function App() {
           </div>
         )}
 
-        {snapshot.floorCleared && !snapshot.dead && (
+        {snapshot.atGate && !gateDismissed && !snapshot.dead && !snapshot.safeZoneOpen && !showBag && (
           <div className="modal-backdrop">
             <div className="modal">
-              <h3>Floor {snapshot.floor} cleared</h3>
-              <p>You found {snapshot.bag.length} carried item(s). Bag {snapshot.bag.length}/{MAX_BAG}.</p>
+              <h3>{snapshot.floorCleared ? 'Enter the gate?' : 'The gate is guarded'}</h3>
+              {snapshot.floorCleared ? (
+                <p>Descend to floor {snapshot.floor + 1} (depth {snapshot.depth + 1})? Deeper loot awaits, but death cuts your haul.</p>
+              ) : (
+                <p>The floor boss still guards the gate. The hero will hunt the remaining monsters, defeat the boss, then return to the gate and descend.</p>
+              )}
+              <div className="modal-actions">
+                <button className="primary" onClick={enterGate}>
+                  {snapshot.floorCleared ? 'Enter the gate' : 'Hunt monsters & return'}
+                </button>
+                <button onClick={() => setGateDismissed(true)}>Not yet</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {snapshot.safeZoneOpen && (
+          <div className="modal-backdrop">
+            <div className="modal">
+              <h3>Safe Zone</h3>
+              <p>No enemies can reach you here. Rest and sell what you carry.</p>
+              <div className="modal-actions">
+                <button className="primary" onClick={safeHeal}>Rest — full HP &amp; MP</button>
+                <button onClick={closeSafeZone}>Leave safe zone</button>
+              </div>
+              <h3 style={{ marginTop: 14 }}>Sell from bag {snapshot.bag.length}/{MAX_BAG}</h3>
               <div className="loot-list">
                 {snapshot.bag.length === 0 && <div className="muted">Bag is empty.</div>}
                 {snapshot.bag.map((it) => (
                   <ItemRow key={it.uid} item={it} actions={
-                    <>
-                      {it.kind === 'gear' && <button onClick={() => requestEquipRun(it)}>Equip</button>}
-                      {canLearn(it, player) && (
-                        <button onClick={() => learnInRun(it)}>Learn</button>
-                      )}
-                      <button onClick={() => dismissInRun(it)}>Dismiss</button>
-                    </>
+                    <button onClick={() => safeSell(it.uid)}>Sell {sellValue(it)}g</button>
                   } />
                 ))}
               </div>
-              <div className="modal-actions">
-                <button className="primary" onClick={descend}>Descend deeper</button>
-                <button onClick={() => leaveRun(false)}>Retreat to town</button>
-              </div>
-              <div className="muted">Deeper = better loot, but death cuts your haul.</div>
             </div>
           </div>
         )}
@@ -569,7 +625,7 @@ export default function App() {
           </div>
         )}
 
-        {showBag && !snapshot.floorCleared && !snapshot.dead && (
+        {showBag && !snapshot.dead && !snapshot.safeZoneOpen && (
           <div className="modal-backdrop">
             <div className="modal">
               <h3>Run Bag {snapshot.bag.length}/{MAX_BAG}</h3>

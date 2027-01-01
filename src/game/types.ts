@@ -160,6 +160,12 @@ export interface RunSnapshot {
   floorCleared: boolean;
   dead: boolean;
   portalOpen: boolean;
+  gate: { x: number; y: number } | null;
+  teleport: { x: number; y: number } | null;
+  safeZone: { x: number; y: number } | null;
+  atGate: boolean;
+  safeZoneOpen: boolean;
+  huntMode: boolean;
 }
 
 export interface ManualInput {

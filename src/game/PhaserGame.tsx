@@ -60,6 +60,34 @@ function makeScene(getEngine: () => RunEngine | null) {
         }
       }
 
+      // gate, teleport rune, safe zone
+      if (eng.gate) {
+        const gx = eng.gate.x * TILE, gy = eng.gate.y * TILE;
+        g.fillStyle(0x2a1c10, 1);
+        g.fillRect(gx + 4, gy + 4, TILE - 8, TILE - 8);
+        g.lineStyle(3, 0xf2c14e, 0.95);
+        g.strokeRect(gx + 5, gy + 5, TILE - 10, TILE - 10);
+        g.fillStyle(0xf2c14e, 0.9);
+        g.fillRect(gx + TILE / 2 - 3, gy + 10, 6, TILE - 20);
+      }
+      if (eng.teleport) {
+        const tx = eng.teleport.x * TILE, ty = eng.teleport.y * TILE;
+        g.lineStyle(2, 0xa46bff, 0.95);
+        g.strokeCircle(tx + TILE / 2, ty + TILE / 2, TILE * 0.34);
+        g.fillStyle(0xa46bff, 0.35);
+        g.fillCircle(tx + TILE / 2, ty + TILE / 2, TILE * 0.18);
+      }
+      if (eng.safeZone) {
+        const sx = eng.safeZone.x * TILE, sy = eng.safeZone.y * TILE;
+        g.fillStyle(0x2f7a4a, 0.55);
+        g.fillRoundedRect(sx + 3, sy + 3, TILE - 6, TILE - 6, 6);
+        g.lineStyle(2, 0x7dff9a, 0.9);
+        g.strokeRoundedRect(sx + 3, sy + 3, TILE - 6, TILE - 6, 6);
+        g.lineStyle(3, 0x7dff9a, 0.9);
+        g.lineBetween(sx + TILE / 2 - 6, sy + TILE / 2, sx + TILE / 2 + 6, sy + TILE / 2);
+        g.lineBetween(sx + TILE / 2, sy + TILE / 2 - 6, sx + TILE / 2, sy + TILE / 2 + 6);
+      }
+
       // fields
       for (const f of eng.fields) {
         g.fillStyle(0x7a4fa8, 0.22);
