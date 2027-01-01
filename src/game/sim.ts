@@ -911,8 +911,8 @@ export class RunEngine {
       this.paused = true;
       this.addLog('Safe zone reached. Rest and trade here.');
     }
-    // confirmed gate while monsters remained: once cleared and back at the gate, descend
-    if (this.huntMode && this.floorCleared
+    // no enemies left: stepping onto the gate descends automatically (no confirmation needed)
+    if (this.floorCleared && !this.dead
       && this.hero.x === this.gate.x && this.hero.y === this.gate.y) {
       this.huntMode = false;
       this.descend();

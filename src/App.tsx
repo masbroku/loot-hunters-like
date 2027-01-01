@@ -99,6 +99,15 @@ export default function App() {
 
   useEffect(() => { setStartDepth(Math.max(1, player.bestDepth)); }, [player.bestDepth]);
   useEffect(() => { if (snapshot && !snapshot.atGate) setGateDismissed(false); }, [snapshot?.atGate]);
+  useEffect(() => {
+    if (snapshot?.floorCleared && snapshot.bag.length > 0) setShowBag(true);
+  }, [snapshot?.floorCleared]);
+  useEffect(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (showBag) eng.paused = true;
+    else if (!eng.safeZoneOpen) eng.paused = false;
+  }, [showBag]);
 
   // ---------- Town helpers ----------
   const sumPending = pending.vit + pending.str + pending.dex + pending.int;
@@ -572,19 +581,13 @@ export default function App() {
           </div>
         )}
 
-        {snapshot.atGate && !gateDismissed && !snapshot.dead && !snapshot.safeZoneOpen && !showBag && (
+        {snapshot.atGate && !snapshot.floorCleared && !gateDismissed && !snapshot.dead && !snapshot.safeZoneOpen && !showBag && (
           <div className="modal-backdrop">
             <div className="modal">
-              <h3>{snapshot.floorCleared ? 'Enter the gate?' : 'The gate is guarded'}</h3>
-              {snapshot.floorCleared ? (
-                <p>Descend to floor {snapshot.floor + 1} (depth {snapshot.depth + 1})? Deeper loot awaits, but death cuts your haul.</p>
-              ) : (
-                <p>The floor boss still guards the gate. The hero will hunt the remaining monsters, defeat the boss, then return to the gate and descend.</p>
-              )}
+              <h3>The gate is guarded</h3>
+              <p>Enemies still remain on this floor. The hero will hunt them, defeat the floor boss, then return to the gate and descend.</p>
               <div className="modal-actions">
-                <button className="primary" onClick={enterGate}>
-                  {snapshot.floorCleared ? 'Enter the gate' : 'Hunt monsters & return'}
-                </button>
+                <button className="primary" onClick={enterGate}>Hunt monsters & return</button>
                 <button onClick={() => setGateDismissed(true)}>Not yet</button>
               </div>
             </div>
