@@ -93,3 +93,11 @@ h3 { margin: 0 0 8px; font-size: 15px; color: #ffd9a0; }
 .depth-picker { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .attr-actions { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
 .attr-actions .muted { margin-left: auto; }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.skill-preview { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px; }
+.diff-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
+.diff-table th, .diff-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+.diff-table th { color: var(--muted); font-weight: normal; }
+.diff-table .pos { color: var(--green); }
+.diff-table .neg { color: var(--red); }
+@media (max-width: 520px) { .compare-grid { grid-template-columns: 1fr; } }

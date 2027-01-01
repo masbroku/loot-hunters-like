@@ -85,6 +85,9 @@ export default function App() {
   const [showBag, setShowBag] = useState(false);
   const [startDepth, setStartDepth] = useState(1);
   const [pending, setPending] = useState<Record<AttrKey, number>>({ vit: 0, str: 0, dex: 0, int: 0 });
+  const [equipConfirm, setEquipConfirm] = useState<{ item: Item; old: Item; source: 'stash' | 'run' } | null>(null);
+  const [skillReplaceFor, setSkillReplaceFor] = useState<string | null>(null);
+  const [skillReplaceTarget, setSkillReplaceTarget] = useState<string | null>(null);
   const engineRef = useRef<RunEngine | null>(null);
   const inputRef = useRef<ManualInput>({ ...EMPTY_INPUT });
 
@@ -175,12 +178,51 @@ export default function App() {
   };
 
   const toggleLoadout = (id: string) => {
+    if (!player.learnedSkills.includes(id)) return;
+    if (player.loadout.includes(id)) {
+      setPlayer((p) => ({ ...p, loadout: p.loadout.filter((x) => x !== id) }));
+      return;
+    }
+    if (player.loadout.length >= 4) {
+      setSkillReplaceFor(id);
+      setSkillReplaceTarget(null);
+      return;
+    }
+    setPlayer((p) => ({ ...p, loadout: [...p.loadout, id] }));
+  };
+
+  const requestEquipStash = (uid: string) => {
+    const it = player.stash.find((x) => x.uid === uid);
+    if (!it || it.kind !== 'gear' || !it.slot) return;
+    const old = player.equipment[it.slot];
+    if (old) setEquipConfirm({ item: it, old, source: 'stash' });
+    else equipFromStash(uid);
+  };
+
+  const requestEquipRun = (item: Item) => {
+    const eng = engineRef.current;
+    if (!eng || item.kind !== 'gear' || !item.slot) return;
+    const old = eng.player.equipment[item.slot];
+    if (old) setEquipConfirm({ item, old, source: 'run' });
+    else equipInRun(item);
+  };
+
+  const confirmEquip = () => {
+    if (!equipConfirm) return;
+    if (equipConfirm.source === 'stash') equipFromStash(equipConfirm.item.uid);
+    else equipInRun(equipConfirm.item);
+    setEquipConfirm(null);
+  };
+
+  const confirmSkillReplace = () => {
+    if (!skillReplaceFor || !skillReplaceTarget) return;
     setPlayer((p) => {
-      if (!p.learnedSkills.includes(id)) return p;
-      if (p.loadout.includes(id)) return { ...p, loadout: p.loadout.filter((x) => x !== id) };
-      if (p.loadout.length >= 4) return p;
-      return { ...p, loadout: [...p.loadout, id] };
+      if (!p.learnedSkills.includes(skillReplaceFor)) return p;
+      const loadout = p.loadout.filter((x) => x !== skillReplaceTarget && x !== skillReplaceFor);
+      return { ...p, loadout: [...loadout, skillReplaceFor].slice(0, 4) };
     });
+    setSkillReplaceFor(null);
+    setSkillReplaceTarget(null);
   };
 
   const respec = () => {
@@ -335,6 +377,107 @@ export default function App() {
     setSnapshot(eng.snapshot());
   };
 
+  const renderConfirmModals = () => {
+    const eqModal = (() => {
+      if (!equipConfirm) return null;
+      const { item, old, source } = equipConfirm;
+      const before = deriveStats(player);
+      const slot = item.slot!;
+      const after = deriveStats({ ...player, equipment: { ...player.equipment, [slot]: item } });
+      const rows: [string, string, string, string][] = [
+        ['HP', `${before.maxHp}`, `${after.maxHp}`, `${after.maxHp - before.maxHp >= 0 ? '+' : ''}${after.maxHp - before.maxHp}`],
+        ['Mana', `${before.maxMana}`, `${after.maxMana}`, `${after.maxMana - before.maxMana >= 0 ? '+' : ''}${after.maxMana - before.maxMana}`],
+        ['Damage', `${before.attackDamage}`, `${after.attackDamage}`, `${after.attackDamage - before.attackDamage >= 0 ? '+' : ''}${after.attackDamage - before.attackDamage}`],
+        ['Armor', `${before.armor}`, `${after.armor}`, `${after.armor - before.armor >= 0 ? '+' : ''}${after.armor - before.armor}`],
+        ['M.Armor', `${before.magicArmor}`, `${after.magicArmor}`, `${after.magicArmor - before.magicArmor >= 0 ? '+' : ''}${after.magicArmor - before.magicArmor}`],
+        ['Block', `${Math.round(before.blockChance * 100)}%`, `${Math.round(after.blockChance * 100)}%`, `${after.blockChance >= before.blockChance ? '+' : ''}${Math.round((after.blockChance - before.blockChance) * 100)}%`],
+        ['Dodge', `${Math.round(before.dodge * 100)}%`, `${Math.round(after.dodge * 100)}%`, `${after.dodge >= before.dodge ? '+' : ''}${Math.round((after.dodge - before.dodge) * 100)}%`],
+        ['Crit', `${Math.round(before.critChance * 100)}%`, `${Math.round(after.critChance * 100)}%`, `${after.critChance >= before.critChance ? '+' : ''}${Math.round((after.critChance - before.critChance) * 100)}%`],
+      ];
+      return (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <h3>Replace equipment?</h3>
+            <div className="compare-grid">
+              <div>
+                <div className="muted small">Current</div>
+                <ItemRow item={old} />
+              </div>
+              <div>
+                <div className="muted small">New</div>
+                <ItemRow item={item} />
+              </div>
+            </div>
+            <table className="diff-table">
+              <thead><tr><th>Stat</th><th>Now</th><th>After</th><th>Δ</th></tr></thead>
+              <tbody>
+                {rows.filter(([, a, b, d]) => a !== b).map(([label, a, b, d]) => (
+                  <tr key={label}>
+                    <td>{label}</td><td>{a}</td><td>{b}</td>
+                    <td className={d.startsWith('-') ? 'neg' : 'pos'}>{d}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="modal-actions">
+              <button className="primary" onClick={confirmEquip}>Confirm replace</button>
+              <button onClick={() => setEquipConfirm(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      );
+    })();
+
+    const skillModal = (() => {
+      if (!skillReplaceFor) return null;
+      const newSkill = SKILLS[skillReplaceFor];
+      const current = skillReplaceTarget ? SKILLS[skillReplaceTarget] : null;
+      return (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <h3>Loadout full — replace a skill?</h3>
+            <p>Choose which current skill to replace with <strong>{newSkill?.name}</strong>:</p>
+            <div className="skill-list">
+              {player.loadout.map((id) => (
+                <button key={id} className={skillReplaceTarget === id ? 'active' : ''} onClick={() => setSkillReplaceTarget(id)}>
+                  <strong>{SKILLS[id]?.name ?? id}</strong>
+                  <span className="muted small"> {SKILLS[id]?.manaCost}mp · {SKILLS[id]?.cooldownTicks}t</span>
+                  <div className="muted small">{SKILLS[id]?.desc}</div>
+                </button>
+              ))}
+            </div>
+            {current && (
+              <div className="compare-grid" style={{ marginTop: 10 }}>
+                <div>
+                  <div className="muted small">Replacing</div>
+                  <div className="skill-preview">
+                    <strong>{current.name}</strong>
+                    <div className="muted small">{current.attr.toUpperCase()} · {current.manaCost} mp · {current.cooldownTicks}t</div>
+                    <div className="muted small">{current.desc}</div>
+                  </div>
+                </div>
+                <div>
+                  <div className="muted small">New</div>
+                  <div className="skill-preview">
+                    <strong>{newSkill?.name}</strong>
+                    <div className="muted small">{newSkill?.attr.toUpperCase()} · {newSkill?.manaCost} mp · {newSkill?.cooldownTicks}t</div>
+                    <div className="muted small">{newSkill?.desc}</div>
+                  </div>
+                </div>
+              </div>
+            )}
+            <div className="modal-actions">
+              <button className="primary" disabled={!skillReplaceTarget} onClick={confirmSkillReplace}>Confirm replace</button>
+              <button onClick={() => { setSkillReplaceFor(null); setSkillReplaceTarget(null); }}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      );
+    })();
+
+    return <>{eqModal}{skillModal}</>;
+  };
+
   // ---------- Render: run ----------
   if (screen === 'run' && snapshot) {
     const eng = engineRef.current!;
@@ -396,7 +539,7 @@ export default function App() {
                 {snapshot.bag.map((it) => (
                   <ItemRow key={it.uid} item={it} actions={
                     <>
-                      {it.kind === 'gear' && <button onClick={() => equipInRun(it)}>Equip</button>}
+                      {it.kind === 'gear' && <button onClick={() => requestEquipRun(it)}>Equip</button>}
                       {canLearn(it, player) && (
                         <button onClick={() => learnInRun(it)}>Learn</button>
                       )}
@@ -435,7 +578,7 @@ export default function App() {
                 {snapshot.bag.map((it) => (
                   <ItemRow key={it.uid} item={it} actions={
                     <>
-                      {it.kind === 'gear' && <button onClick={() => equipInRun(it)}>Equip</button>}
+                      {it.kind === 'gear' && <button onClick={() => requestEquipRun(it)}>Equip</button>}
                       {canLearn(it, player) && (
                         <button onClick={() => learnInRun(it)}>Learn</button>
                       )}
@@ -450,6 +593,7 @@ export default function App() {
             </div>
           </div>
         )}
+        {renderConfirmModals()}
       </div>
     );
   }
@@ -562,7 +706,7 @@ export default function App() {
             {player.stash.map((it) => (
               <ItemRow key={it.uid} item={it} actions={
                 <>
-                  {it.kind === 'gear' && <button onClick={() => equipFromStash(it.uid)}>Equip</button>}
+                  {it.kind === 'gear' && <button onClick={() => requestEquipStash(it.uid)}>Equip</button>}
                   {canLearn(it, player) && (
                     <button onClick={() => learnSkill(it.uid)}>Learn</button>
                   )}
@@ -620,6 +764,7 @@ export default function App() {
           <p className="muted small">Up to 4 skills can be cast (keys 1–4) in manual mode. Skills come from skillbooks.</p>
         </div>
       )}
+      {renderConfirmModals()}
     </div>
   );
 }

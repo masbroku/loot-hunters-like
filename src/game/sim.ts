@@ -350,6 +350,44 @@ function dist(ax: number, ay: number, bx: number, by: number): number {
 export function depthHp(depth: number): number { return 34 * Math.pow(1.16, depth); }
 export function depthDmg(depth: number): number { return 3.4 * Math.pow(1.13, depth); }
 
+export function generateMaze(cols: number, rows: number, rng: RNG): boolean[][] {
+  // true = wall. Recursive-backtracker on odd cells, then knock a few extra openings.
+  const g: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(true));
+  const cellW = Math.max(1, Math.floor((cols - 1) / 2));
+  const cellH = Math.max(1, Math.floor((rows - 1) / 2));
+  const visited = Array.from({ length: cellH }, () => Array(cellW).fill(false));
+  const carve = (cx: number, cy: number) => { g[1 + cy * 2][1 + cx * 2] = false; };
+  carve(0, 0);
+  visited[0][0] = true;
+  const stack: [number, number][] = [[0, 0]];
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  while (stack.length) {
+    const [cx, cy] = stack[stack.length - 1];
+    const order = [...dirs].sort(() => rng() - 0.5);
+    let moved = false;
+    for (const [dx, dy] of order) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= cellW || ny >= cellH || visited[ny][nx]) continue;
+      visited[ny][nx] = true;
+      const x1 = 1 + cx * 2, y1 = 1 + cy * 2;
+      const x2 = 1 + nx * 2, y2 = 1 + ny * 2;
+      g[y1][x1] = false; g[y2][x2] = false;
+      g[(y1 + y2) / 2][(x1 + x2) / 2] = false;
+      stack.push([nx, ny]);
+      moved = true;
+      break;
+    }
+    if (!moved) stack.pop();
+  }
+  // extra openings for loops (less dead-endy combat)
+  for (let i = 0; i < 5; i++) {
+    const x = 1 + Math.floor(rng() * (cols - 2));
+    const y = 1 + Math.floor(rng() * (rows - 2));
+    g[y][x] = false;
+  }
+  return g;
+}
+
 export class RunEngine {
   player: PlayerData;
   stats: DerivedStats;
@@ -372,6 +410,7 @@ export class RunEngine {
   floorsClearedCount = 0;
   events: RunEvent[] = [];
   rng: RNG;
+  walls: boolean[][] = [];
 
   constructor(player: PlayerData, depth: number, rng: RNG = makeRng()) {
     this.player = player;
@@ -379,8 +418,9 @@ export class RunEngine {
     this.depth = depth;
     this.floor = 1;
     this.rng = rng;
+    this.walls = generateMaze(COLS, ROWS, rng);
     this.hero = {
-      id: 'hero', name: 'Hero', kind: 'hero', x: 2, y: Math.floor(ROWS / 2),
+      id: 'hero', name: 'Hero', kind: 'hero', x: 1, y: 1,
       hp: this.stats.maxHp, maxHp: this.stats.maxHp, mana: this.stats.maxMana, maxMana: this.stats.maxMana,
       moveCd: 0, attackCd: 0, color: 0x7fd6ff, armor: this.stats.armor, magicArmor: this.stats.magicArmor,
       resist: { physical: 0, magic: 0 }, attackDamage: this.stats.attackDamage,
@@ -395,23 +435,38 @@ export class RunEngine {
     this.floorCleared = false;
     const def = dungeonForDepth(this.depth);
     const num = Math.min(8, 2 + Math.floor(this.depth / 2));
+    // collect open tiles, preferring spots away from the hero
+    const open: [number, number][] = [];
+    for (let y = 0; y < this.rows; y++) {
+      for (let x = 0; x < this.cols; x++) {
+        if (this.walls[y][x]) continue;
+        if (x === this.hero.x && y === this.hero.y) continue;
+        open.push([x, y]);
+      }
+    }
+    // shuffle
+    for (let i = open.length - 1; i > 0; i--) {
+      const j = Math.floor(this.rng() * (i + 1));
+      [open[i], open[j]] = [open[j], open[i]];
+    }
+    const far = open.filter(([x, y]) => dist(x, y, this.hero.x, this.hero.y) >= 4);
+    const spots = far.length >= num ? far : open;
     for (let i = 0; i < num; i++) {
       const id = pick(this.rng, i === num - 1 && this.depth >= def.startDepth + (def.endDepth - def.startDepth) / 2 ? [def.boss] : def.mobs);
-      const e = this.makeEnemy(id, i, num);
+      const [sx, sy] = spots[i % spots.length];
+      const e = this.makeEnemy(id, sx, sy, i);
       this.enemies.push(e);
     }
   }
 
-  makeEnemy(id: string, i: number, num: number): Fighter {
+  makeEnemy(id: string, x: number, y: number, i: number): Fighter {
     const def = ENEMIES[id] ?? ENEMIES.rat;
     const tierHp = def.tier === 'boss' ? 2.5 : def.tier === 'elite' ? 1.5 : 1;
     const tierDpt = def.tier === 'boss' ? 1.75 : def.tier === 'elite' ? 1.25 : 1;
     const roleDur = def.role === 'tanque' ? 1.6 : def.role === 'bruto' ? 1.25 : def.role === 'combatente' ? 1 : 0.85;
     const hp = Math.round(depthHp(this.depth) * tierHp * roleDur * (0.85 + this.rng() * 0.3));
-    const x = this.cols - 2 - Math.floor(i / this.rows);
-    const y = 1 + (i % (this.rows - 2));
     return {
-      id: `e${i}`, name: def.name, kind: 'enemy', x: Math.max(5, x), y,
+      id: `e${i}`, name: def.name, kind: 'enemy', x, y,
       hp, maxHp: hp, mana: 0, maxMana: 0,
       moveCd: randInt(this.rng, 0, 2), attackCd: randInt(this.rng, 0, 2),
       def, tier: def.tier, color: def.color, armor: (tierHp - 1) * 8 + 1,
@@ -439,10 +494,42 @@ export class RunEngine {
     return best;
   }
 
+  isOpen(x: number, y: number): boolean {
+    return x >= 0 && y >= 0 && x < this.cols && y < this.rows && !this.walls[y][x];
+  }
+
   occupy(x: number, y: number): boolean {
-    if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return true;
+    if (!this.isOpen(x, y)) return true;
     if (this.hero.x === x && this.hero.y === y) return true;
     return this.enemies.some((e) => e.hp > 0 && e.x === x && e.y === y);
+  }
+
+  // BFS: first step from (sx,sy) toward (tx,ty), or null if unreachable.
+  nextStep(sx: number, sy: number, tx: number, ty: number): [number, number] | null {
+    if (sx === tx && sy === ty) return null;
+    const key = (x: number, y: number) => `${x},${y}`;
+    const first = new Map<string, [number, number]>();
+    first.set(key(sx, sy), [0, 0]);
+    const q: [number, number][] = [[sx, sy]];
+    const dirs: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    let head = 0;
+    while (head < q.length) {
+      const [x, y] = q[head++];
+      if (x === tx && y === ty) {
+        const f = first.get(key(x, y))!;
+        return f[0] || f[1] ? f : null;
+      }
+      for (const [dx, dy] of dirs) {
+        const nx = x + dx, ny = y + dy;
+        if (!this.isOpen(nx, ny)) continue;
+        const k = key(nx, ny);
+        if (first.has(k)) continue;
+        const f: [number, number] = (x === sx && y === sy) ? [dx, dy] : first.get(key(x, y))!;
+        first.set(k, f);
+        q.push([nx, ny]);
+      }
+    }
+    return null;
   }
 
   moveHero(dx: number, dy: number) {
@@ -451,17 +538,13 @@ export class RunEngine {
   }
 
   moveEnemy(e: Fighter, tx: number, ty: number) {
-    const dxs = Math.sign(tx - e.x), dys = Math.sign(ty - e.y);
-    const tries: [number, number][] = [];
-    if (Math.abs(tx - e.x) >= Math.abs(ty - e.y)) { if (dxs) tries.push([dxs, 0]); if (dys) tries.push([0, dys]); }
-    else { if (dys) tries.push([0, dys]); if (dxs) tries.push([dxs, 0]); }
-    for (const [dx, dy] of tries) {
-      const nx = e.x + dx, ny = e.y + dy;
-      if (nx < 0 || ny < 0 || nx >= this.cols || ny >= this.rows) continue;
-      if (this.enemies.some((o) => o !== e && o.hp > 0 && o.x === nx && o.y === ny)) continue;
-      if (this.hero.x === nx && this.hero.y === ny) continue;
-      e.x = nx; e.y = ny; return;
-    }
+    const step = this.nextStep(e.x, e.y, tx, ty);
+    if (!step) return;
+    const nx = e.x + step[0], ny = e.y + step[1];
+    if (!this.isOpen(nx, ny)) return;
+    if (this.enemies.some((o) => o !== e && o.hp > 0 && o.x === nx && o.y === ny)) return;
+    if (this.hero.x === nx && this.hero.y === ny) return;
+    e.x = nx; e.y = ny;
   }
 
   heroAttack(target: Fighter, skillId?: string) {
@@ -559,8 +642,9 @@ export class RunEngine {
     this.floorCleared = false;
     this.lastLoot = [];
     this.fields = [];
-    this.hero.x = 2;
-    this.hero.y = Math.floor(ROWS / 2);
+    this.walls = generateMaze(COLS, ROWS, this.rng);
+    this.hero.x = 1;
+    this.hero.y = 1;
     // small breather heal
     this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + Math.round(this.hero.maxHp * 0.12));
     this.hero.mana = Math.min(this.hero.maxMana, this.hero.mana + Math.round(this.hero.maxMana * 0.2));
@@ -677,7 +761,8 @@ export class RunEngine {
       if (dmgSkill && useSkill(dmgSkill, target)) return;
       if (moveReady) {
         h.moveCd = st.moveEvery;
-        this.moveHero(Math.sign(target.x - h.x), Math.sign(target.y - h.y));
+        const step = this.nextStep(h.x, h.y, target.x, target.y);
+        if (step) this.moveHero(step[0], step[1]);
       }
     } else {
       // manual

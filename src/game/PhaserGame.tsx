@@ -44,6 +44,22 @@ function makeScene(getEngine: () => RunEngine | null) {
       g.clear();
       if (!eng) return;
 
+      // labyrinth walls
+      for (let y = 0; y < eng.rows; y++) {
+        for (let x = 0; x < eng.cols; x++) {
+          if (!eng.walls[y]?.[x]) continue;
+          const wx = x * TILE, wy = y * TILE;
+          g.fillStyle(0x4a4036, 1);
+          g.fillRect(wx, wy, TILE, TILE);
+          g.fillStyle(0x3a322a, 1);
+          g.fillRect(wx + 3, wy + 3, TILE - 6, TILE - 6);
+          g.fillStyle(0x5a4e40, 0.6);
+          g.fillRect(wx + 6, wy + 6, 10, 6);
+          g.fillStyle(0x2a241e, 1);
+          g.fillRect(wx, wy + TILE - 4, TILE, 4);
+        }
+      }
+
       // fields
       for (const f of eng.fields) {
         g.fillStyle(0x7a4fa8, 0.22);
